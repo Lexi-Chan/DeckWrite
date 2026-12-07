@@ -64,7 +64,7 @@ export const DeckWriteOsView: React.FC = () => {
     }
   };
 
-  const kitFilename = kitInfo?.filename || 'deckwrite-os-kit-1.0.2.tar.gz';
+  const kitFilename = kitInfo?.filename || 'deckwrite-os-kit-1.1.0.tar.gz';
 
   const commandBlocks: Record<
     OsTarget,
@@ -73,14 +73,14 @@ export const DeckWriteOsView: React.FC = () => {
     'legacy-xp-i386': {
       title: 'Legacy PC 32-bit x86 (Windows XP Era · Pentium 4 / Pentium M / Athlon XP / Atom)',
       subtitle:
-        'Builds deckwrite-os-1.0.2-legacy-xp-i386.iso using Debian 12 Bookworm 686-pae kernel, legacy Xorg VESA/Intel/Radeon/Nouveau drivers, and Firefox ESR kiosk.',
+        'Builds deckwrite-os-1.1.0-legacy-xp-i386.iso using Debian 12 Bookworm 686-pae kernel, legacy Xorg VESA/Intel/Radeon/Nouveau drivers, and Firefox ESR kiosk.',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `sudo ./build-legacy-pc-iso.sh --arch=i386`,
         `# Flash to USB drive or burn to bootable CD/DVD:`,
-        `sudo dd if=deckwrite-os-1.0.2-legacy-xp-i386.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
+        `sudo dd if=deckwrite-os-1.1.0-legacy-xp-i386.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
       ].join('\n'),
       notes: [
         'Uses Debian 12 Bookworm (final Debian release with native 32-bit 686-pae kernel) + Legacy BIOS MBR bootloader.',
@@ -91,14 +91,14 @@ export const DeckWriteOsView: React.FC = () => {
     'legacy-win7-amd64': {
       title: 'Legacy PC 64-bit BIOS (Vista / Windows 7 Era · Core 2 Duo / Athlon 64 X2 / Core i3-i5)',
       subtitle:
-        'Builds deckwrite-os-1.0.2-legacy-win7-amd64.iso with Legacy BIOS MBR GRUB, legacy GPU drivers (Intel/Radeon/Nouveau/VESA), and Chromium kiosk.',
+        'Builds deckwrite-os-1.1.0-legacy-win7-amd64.iso with Legacy BIOS MBR GRUB, legacy GPU drivers (Intel/Radeon/Nouveau/VESA), and Chromium kiosk.',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `sudo ./build-legacy-pc-iso.sh --arch=amd64`,
         `# Flash to USB drive:`,
-        `sudo dd if=deckwrite-os-1.0.2-legacy-win7-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
+        `sudo dd if=deckwrite-os-1.1.0-legacy-win7-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
       ].join('\n'),
       notes: [
         'Boots cleanly on older non-UEFI Legacy BIOS motherboards via grub-pc.',
@@ -109,14 +109,14 @@ export const DeckWriteOsView: React.FC = () => {
     'pc-iso': {
       title: 'Modern PC Live & Installable ISO (amd64 BIOS + UEFI)',
       subtitle:
-        'Builds deckwrite-os-1.0.2-amd64.iso using Debian 13 live-build. Boot from USB to run Live or install permanently.',
+        'Builds deckwrite-os-1.1.0-amd64.iso using Debian 13 live-build. Boot from USB to run Live or install permanently.',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `sudo ./build-pc-iso.sh`,
         `# Flash to USB drive:`,
-        `sudo dd if=deckwrite-os-1.0.2-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
+        `sudo dd if=deckwrite-os-1.1.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync`,
       ].join('\n'),
       notes: [
         'Boots directly into full-screen DeckWrite TV Kiosk (autologin user deckwrite, password deckwrite).',
@@ -129,7 +129,7 @@ export const DeckWriteOsView: React.FC = () => {
         'Builds flashable 32-bit ARM images with rpi-ft5406 & edt-ft5406 capacitive DSI touch drivers, matchbox-keyboard, and libinput.',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `# For Raspberry Pi 1 (A/B/A+/B+) & Pi Zero 1st gen (ARMv6 armel):`,
         `sudo ./build-rpi-img.sh --model=pi1`,
@@ -145,14 +145,14 @@ export const DeckWriteOsView: React.FC = () => {
     'rpi-3-5': {
       title: 'Raspberry Pi 3 / 4 / 5 64-bit (arm64 + Official 7" DSI Touchscreen Drivers)',
       subtitle:
-        'Builds deckwrite-os-1.0.2-rpi3-4-5-arm64.img ready for Raspberry Pi Imager or dd onto microSD or USB SSD.',
+        'Builds deckwrite-os-1.1.0-rpi3-4-5-arm64.img ready for Raspberry Pi Imager or dd onto microSD or USB SSD.',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `sudo ./build-rpi-img.sh --model=pi3-4-5`,
         `# Flash to microSD / USB SSD:`,
-        `sudo dd if=deckwrite-os-1.0.2-rpi3-4-5-arm64.img of=/dev/sdX bs=4M status=progress oflag=sync`,
+        `sudo dd if=deckwrite-os-1.1.0-rpi3-4-5-arm64.img of=/dev/sdX bs=4M status=progress oflag=sync`,
       ].join('\n'),
       notes: [
         'Includes Official 7" DSI Touchscreen drivers (rpi-ft5406, edt-ft5406, vc4-kms-v3d) + HDMI audio (hdmi_drive=2) + max_usb_current=1.',
@@ -165,14 +165,14 @@ export const DeckWriteOsView: React.FC = () => {
         'Already installed minimal Debian or Raspberry Pi OS? Convert it in place into a dedicated boot-to-recorder appliance (auto-enables 7" DSI Touchscreen on Pi).',
       steps: [
         `tar -xzf ${kitFilename}`,
-        `cd deckwrite-os-kit-1.0.2`,
+        `cd deckwrite-os-kit-1.1.0`,
         `chmod +x *.sh common/*.sh`,
         `sudo ./convert-debian-to-deckwrite-os.sh`,
         `sudo reboot`,
       ].join('\n'),
       notes: [
         'Detects Raspberry Pi hardware automatically (or pass --rpi-touch) and writes 7" DSI Touchscreen overlays to config.txt.',
-        'Installs the bundled deckwrite_1.0.2_all.deb alongside Xorg, Openbox, LightDM autologin, kiosk browser, and Avahi mDNS.',
+        'Installs the bundled deckwrite_1.1.0_all.deb alongside Xorg, Openbox, LightDM autologin, kiosk browser, and Avahi mDNS.',
         'Starts deckwrite.service automatically at boot on port 3000 with full LAN remote control.',
       ],
     },
@@ -194,7 +194,7 @@ export const DeckWriteOsView: React.FC = () => {
             </p>
             {kitInfo?.available && (
               <p className="text-xs font-mono text-slate-400 mt-2 tabular-nums">
-                {kitInfo.filename} · {(kitInfo.sizeBytes / 1024).toFixed(1)} KB · Includes deckwrite_1.0.2_all.deb, legacy/modern PC ISO builders, RPi 1–5 + 7&quot; touch builders, and converter
+                {kitInfo.filename} · {(kitInfo.sizeBytes / 1024).toFixed(1)} KB · Includes deckwrite_1.1.0_all.deb, legacy/modern PC ISO builders, RPi 1–5 + 7&quot; touch builders, and converter
               </p>
             )}
           </div>

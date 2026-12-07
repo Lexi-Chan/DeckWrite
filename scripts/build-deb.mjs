@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkgName = 'deckwrite';
-const pkgVersion = '1.0.2';
+const pkgVersion = '1.1.0';
 const pkgArch = 'all';
 const debFilename = `${pkgName}_${pkgVersion}_${pkgArch}.deb`;
 

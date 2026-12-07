@@ -1,9 +1,11 @@
 import React from 'react';
 import { Check, Disc, Film, Flame, HardDrive, Trash2 } from 'lucide-react';
+import { formatVideoKbps } from '../lib/bitratePlanner';
 import type { ActiveJobState, JobPhase } from '../types/recorder';
 
 interface PipelineStripProps {
   job: ActiveJobState;
+  selectedDrive?: string;
 }
 
 interface StageDef {
@@ -58,20 +60,31 @@ const ORDER: Record<JobPhase, number> = {
   cancelled: -1,
 };
 
-export const PipelineStrip: React.FC<PipelineStripProps> = ({ job }) => {
+export const PipelineStrip: React.FC<PipelineStripProps> = ({
+  job,
+  selectedDrive,
+}) => {
   const currentIdx = ORDER[job.phase];
+  const isSelectedPreFormatted = Boolean(
+    selectedDrive && job.preFormattedDrives.includes(selectedDrive)
+  );
 
   const getDetailText = (stageId: JobPhase): string => {
     if (stageId === 'formatting') {
       if (job.phase === 'formatting') return 'Formatting disc...';
+      if (job.skipFormat && (currentIdx >= 1 || job.phase === 'completed')) {
+        return 'Skipped (Pre-formatted)';
+      }
       if (currentIdx > 0) return 'Formatted';
+      if (isSelectedPreFormatted) return 'Pre-formatted · Will skip';
       return 'Pre-record format';
     }
     if (stageId === 'recording') {
       const mb = (job.tempMpgBytes / (1024 * 1024)).toFixed(1);
-      if (job.phase === 'recording') return `${mb} MB temp MPG`;
-      if (currentIdx > 1) return 'MPG captured';
-      return '2500k + 96k AC-3';
+      const specText = `${formatVideoKbps(job.videoBitrateKbps)}k + ${job.audioBitrateKbps}k AC-3`;
+      if (job.phase === 'recording') return `${mb} MB (${specText})`;
+      if (currentIdx > 1) return `MPG captured (${specText})`;
+      return specText;
     }
     if (stageId === 'authoring') {
       if (job.phase === 'authoring') {
@@ -106,7 +119,10 @@ export const PipelineStrip: React.FC<PipelineStripProps> = ({ job }) => {
           Automated Disc Pipeline
         </h3>
         <span className="text-xs font-mono text-slate-400 tabular-nums">
-          {job.phase === 'idle' && 'Ready · Formats RW beforehand · Deletes MPG after burn'}
+          {job.phase === 'idle' &&
+            (isSelectedPreFormatted
+              ? `Ready · ${selectedDrive} pre-formatted · Record & Burn skips format`
+              : 'Ready · Formats RW beforehand · Deletes MPG after burn')}
           {job.phase === 'completed' &&
             `Completed · ${job.volumeLabel} finalized on ${job.drive} · Temp MPG deleted`}
           {job.phase === 'error' && `Error · ${job.errorMessage || 'Pipeline failed'}`}
@@ -158,7 +174,9 @@ export const PipelineStrip: React.FC<PipelineStripProps> = ({ job }) => {
                 )}
               </div>
               <div className="text-[11px] font-mono text-slate-400 truncate">
-                {stage.command}
+                {stage.id === 'recording'
+                  ? `ffmpeg ${formatVideoKbps(job.videoBitrateKbps)}k/${job.audioBitrateKbps}k`
+                  : stage.command}
               </div>
               <div
                 className={`text-[11px] font-mono mt-1 tabular-nums truncate ${

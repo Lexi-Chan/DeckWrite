@@ -12,9 +12,9 @@ A real-time Debian DVD-Video recorder web application, `.deb` package, and boota
 - **Live Capture Preview & Audio Monitoring**
   - Browser WebRTC/MediaDevices live video + Web Audio stereo VU meter monitoring, or direct Linux V4L2 + ALSA/PulseAudio live preview.
   - Capture preview remains active before, during, and after recording ends.
-- **Timed Real-Time DVD-Video Pipeline**
+- **Timed Real-Time DVD-Video Pipeline (Adaptive 2.35 GB Quality)**
   - Optional pre-recording quick disc format (`dvd+rw-format`).
-  - Real-time `ffmpeg` MPEG-2 (`2500 kbps`) + AC-3 stereo (`96 kbps`, `48 kHz`) encoding with `standard` and `legacy-fast` CPU profiles.
+  - **Adaptive 2.35 GB bitrate scaling:** Whenever less than `2.35 GB` is about to be burned to disc, DeckWrite automatically adapts video (`0500`–`9000 kbps` MPEG-2) and audio (`64`–`448 kbps` AC-3) quality to target `2.35 GB` cleanly, with an optional **Exact 2.35G** lock mode and `standard` / `legacy-fast` CPU profiles.
   - Automatic `dvdauthor` `VIDEO_TS` authoring with 10-minute chapter markers and `growisofs -dvd-compat` burning/finalization.
   - Automatic cleanup of temporary `.mpg` files and staging directories after each job.
 - **Installable Debian `.deb` Package**
@@ -35,7 +35,7 @@ A real-time Debian DVD-Video recorder web application, `.deb` package, and boota
 2. Install with `apt` so system dependencies (`ffmpeg`, `dvdauthor`, `dvd+rw-tools`, `genisoimage`, `v4l-utils`, `alsa-utils`, `nodejs`) are resolved automatically:
 
    ```bash
-   sudo apt install ./deckwrite_1.0.2_all.deb
+   sudo apt install ./deckwrite_1.1.0_all.deb
    ```
 
 3. Add your user to the optical drive, video capture, and audio groups (then log out and back in):
@@ -67,8 +67,8 @@ The server starts on `http://localhost:3000`.
 npm run build:deb
 ```
 Outputs to `dist-deb/`:
-- `dist-deb/deckwrite_1.0.2_all.deb`
-- `dist-deb/deckwrite-os-kit-1.0.2.tar.gz`
+- `dist-deb/deckwrite_1.1.0_all.deb`
+- `dist-deb/deckwrite-os-kit-1.1.0.tar.gz`
 
 ---
 

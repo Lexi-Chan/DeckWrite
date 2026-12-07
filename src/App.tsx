@@ -14,6 +14,7 @@ import { DeckWriteOsView } from './components/DeckWriteOsView';
 import { HardwareCheckView } from './components/HardwareCheckView';
 import { HistoryView } from './components/HistoryView';
 import { PipelineStrip } from './components/PipelineStrip';
+import { formatVideoKbps, planDiscBitrates } from './lib/bitratePlanner';
 import type {
   ActiveJobState,
   AspectRatioMode,
@@ -21,11 +22,14 @@ import type {
   CompletedJobRecord,
   CpuProfile,
   FormatMode,
+  QualityMode,
   SystemCapabilities,
   TvStandard,
 } from './types/recorder';
 
 type ActiveTab = 'deck' | 'logs' | 'hardware' | 'os' | 'history';
+
+const INITIAL_BITRATE_PLAN = planDiscBitrates(7200, 'adaptive-235');
 
 const INITIAL_JOB_STATE: ActiveJobState = {
   jobId: null,
@@ -36,8 +40,11 @@ const INITIAL_JOB_STATE: ActiveJobState = {
   tvStandard: 'ntsc',
   aspectRatio: '16:9',
   formatMode: 'quick',
-  videoBitrateKbps: 2500,
-  audioBitrateKbps: 96,
+  skipFormat: false,
+  preFormattedDrives: [],
+  qualityMode: 'adaptive-235',
+  videoBitrateKbps: INITIAL_BITRATE_PLAN.videoBitrateKbps,
+  audioBitrateKbps: INITIAL_BITRATE_PLAN.audioBitrateKbps,
   durationSeconds: 7200,
   elapsedSeconds: 0,
   remainingSeconds: 7200,
@@ -122,6 +129,7 @@ export function App() {
   const [tvStandard, setTvStandard] = useState<TvStandard>('ntsc');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('16:9');
   const [formatMode, setFormatMode] = useState<FormatMode>('quick');
+  const [qualityMode, setQualityMode] = useState<QualityMode>('adaptive-235');
   const [cpuProfile, setCpuProfile] = useState<CpuProfile>('standard');
   const [hours, setHours] = useState(2);
   const [minutes, setMinutes] = useState(0);
@@ -139,12 +147,11 @@ export function App() {
     [hours, minutes, seconds]
   );
 
-  // 2500 kbps video + 96 kbps audio = 2596 kbps = 324,500 bytes/sec
-  const estimatedBytes = useMemo(
-    () => ((2500 + 96) * 1000 * durationSeconds) / 8,
-    [durationSeconds]
+  const bitratePlan = useMemo(
+    () => planDiscBitrates(durationSeconds, qualityMode),
+    [durationSeconds, qualityMode]
   );
-  const estimatedGb = estimatedBytes / 1_000_000_000;
+  const estimatedGb = bitratePlan.estimatedGb;
   const exceedsSingleLayer = estimatedGb > 4.65;
 
   const isBusy = useMemo(
@@ -415,10 +422,18 @@ export function App() {
       if (mediaStream && (!recorderRef.current || recorderRef.current.state === 'inactive')) {
         const mimeType = pickSupportedRecorderMime();
         try {
+          const sourceVideoBps = Math.max(
+            4_500_000,
+            Math.min(12_000_000, jobState.videoBitrateKbps * 1300)
+          );
+          const sourceAudioBps = Math.max(
+            128_000,
+            Math.min(320_000, jobState.audioBitrateKbps * 1000)
+          );
           const rec = new MediaRecorder(mediaStream, {
             mimeType,
-            videoBitsPerSecond: 4500000,
-            audioBitsPerSecond: 128000,
+            videoBitsPerSecond: sourceVideoBps,
+            audioBitsPerSecond: sourceAudioBps,
           });
           recorderRef.current = rec;
           rec.ondataavailable = async (evt) => {
@@ -457,8 +472,10 @@ export function App() {
       }
     }
   }, [
+    jobState.audioBitrateKbps,
     jobState.captureEngine,
     jobState.phase,
+    jobState.videoBitrateKbps,
     mediaStream,
     startV4l2Preview,
   ]);
@@ -492,6 +509,7 @@ export function App() {
           tvStandard,
           aspectRatio,
           formatMode,
+          qualityMode,
           durationSeconds,
           linuxVideoDevice:
             captureEngine === 'linux-v4l2' ? selectedLinuxVideo : undefined,
@@ -546,7 +564,11 @@ export function App() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Disc format failed.');
-      setActionNotice(`DVD-RW in ${drive} formatted successfully.`);
+      setActionNotice(
+        `DVD-RW in ${drive} formatted — next job on ${drive} will skip formatting and run Record & Burn directly.`
+      );
+      const stateRes = await fetch('/api/job/state');
+      if (stateRes.ok) setJobState(await stateRes.json());
       await refreshSystemStatus();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Format failed.');
@@ -567,10 +589,14 @@ export function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Eject failed.');
       setActionNotice(`Ejected tray for ${drive}.`);
+      const stateRes = await fetch('/api/job/state');
+      if (stateRes.ok) setJobState(await stateRes.json());
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Eject failed.');
     }
   };
+
+  const isDrivePreFormatted = jobState.preFormattedDrives.includes(drive);
 
   const currentDriveInfo = capabilities?.opticalDrives.find(
     (d) => d.device === drive
@@ -751,7 +777,7 @@ export function App() {
                 selectedAudioLabel={selectedAudioLabel}
               />
 
-              <PipelineStrip job={jobState} />
+              <PipelineStrip job={jobState} selectedDrive={drive} />
             </div>
 
             {/* Right Control Deck */}
@@ -952,10 +978,16 @@ export function App() {
                         <Upload className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <p className="text-[11px] font-mono text-slate-400 mt-1.5 truncate">
-                      {currentDriveInfo
-                        ? currentDriveInfo.mediaStatus
-                        : 'Ready · dvd+rw-format runs before recording'}
+                    <p
+                      className={`text-[11px] font-mono mt-1.5 truncate ${
+                        isDrivePreFormatted ? 'text-emerald-300' : 'text-slate-400'
+                      }`}
+                    >
+                      {isDrivePreFormatted
+                        ? `Pre-formatted via Format Now · Will skip format on start`
+                        : currentDriveInfo
+                        ? `${currentDriveInfo.mediaStatus} · Will format before recording`
+                        : 'Not pre-formatted · Format DVD-RW runs before recording'}
                     </p>
                   </div>
 
@@ -991,10 +1023,18 @@ export function App() {
                       type="button"
                       disabled={isBusy || formattingDisc}
                       onClick={handleFormatOnly}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#181c24] hover:bg-[#222834] disabled:opacity-40 text-slate-200 border border-white/10 rounded-md transition-colors whitespace-nowrap shrink-0"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-40 border rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        isDrivePreFormatted
+                          ? 'bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-200 border-emerald-500/40'
+                          : 'bg-[#181c24] hover:bg-[#222834] text-slate-200 border-white/10'
+                      }`}
                     >
                       <Disc className="w-3.5 h-3.5" />
-                      {formattingDisc ? 'Formatting...' : 'Format Now'}
+                      {formattingDisc
+                        ? 'Formatting...'
+                        : isDrivePreFormatted
+                        ? 'Formatted (Re-format)'
+                        : 'Format Now'}
                     </button>
                   </div>
                 </div>
@@ -1034,13 +1074,81 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Locked Spec Row */}
-                <div className="bg-[#0b0d10] border border-white/10 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono">
-                  <span className="text-slate-400">MPEG-2 Video</span>
-                  <span className="text-white tabular-nums">2500 kbps</span>
-                  <span className="text-slate-600">·</span>
-                  <span className="text-slate-400">AC-3 Audio</span>
-                  <span className="text-white tabular-nums">96 kbps</span>
+                {/* Adaptive 2.35 GB Quality Mode */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-300">
+                      Quality &amp; Size Target
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-400">
+                      Min 0500k / 64k
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 bg-[#0b0d10] border border-white/10 rounded-md p-0.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setQualityMode('adaptive-235')}
+                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                        qualityMode === 'adaptive-235'
+                          ? 'bg-[#1f2430] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Adapt &lt;2.35G
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setQualityMode('lock-235')}
+                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                        qualityMode === 'lock-235'
+                          ? 'bg-[#1f2430] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Exact 2.35G
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setQualityMode('fixed-2500')}
+                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                        qualityMode === 'fixed-2500'
+                          ? 'bg-[#1f2430] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Fixed 2500k
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Bitrate Spec Row */}
+                <div className="bg-[#0b0d10] border border-white/10 rounded-lg px-3.5 py-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                    <span className="text-slate-400">MPEG-2</span>
+                    <span className="text-white tabular-nums">
+                      {formatVideoKbps(
+                        isBusy ? jobState.videoBitrateKbps : bitratePlan.videoBitrateKbps
+                      )}{' '}
+                      kbps
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-400">AC-3</span>
+                    <span className="text-white tabular-nums">
+                      {isBusy ? jobState.audioBitrateKbps : bitratePlan.audioBitrateKbps} kbps
+                    </span>
+                  </div>
+                  {!isBusy && bitratePlan.adapted && (
+                    <div className="text-[11px] font-mono text-emerald-300/90">
+                      {bitratePlan.cappedAtDvdMax
+                        ? 'Adapted to DVD-Video max (9000k / 448k)'
+                        : bitratePlan.flooredAtMinimum
+                        ? 'Floored at minimum (0500k video / 64k audio)'
+                        : `Adapted ${bitratePlan.adaptedDirection === 'up' ? 'up' : 'down'} from ${(bitratePlan.baselineBytes / 1_000_000_000).toFixed(2)} GB -> 2.35 GB`}
+                    </div>
+                  )}
                 </div>
 
                 {/* CPU Profile for Legacy XP / RPi 1-3 Hardware */}
@@ -1233,7 +1341,7 @@ export function App() {
 
                 {exceedsSingleLayer && (
                   <p className="text-xs text-amber-300">
-                    Duration exceeds single-layer 4.7 GB DVD-RW capacity at 2596 kbps total bitrate. Reduce duration under 3h 55m.
+                    Duration exceeds single-layer 4.7 GB DVD-RW capacity ({bitratePlan.totalBitrateKbps} kbps). Switch to Exact 2.35G or reduce duration under 3h 55m.
                   </p>
                 )}
 
@@ -1248,6 +1356,8 @@ export function App() {
                     <Play className="w-4 h-4 fill-current" />
                     {startingJob
                       ? 'Starting Pipeline...'
+                      : isDrivePreFormatted
+                      ? 'Record & Burn'
                       : 'Format DVD-RW, Record & Burn'}
                   </button>
                 ) : (
@@ -1276,7 +1386,15 @@ export function App() {
                 )}
 
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Automatically runs <span className="font-mono text-slate-300">dvd+rw-format</span> beforehand, records temporary <span className="font-mono text-slate-300">.mpg</span> at 2500/96 kbps, executes <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">growisofs -dvd-compat</span>, and deletes the temporary MPG after burning while keeping live preview active.
+                  {isDrivePreFormatted ? (
+                    <>
+                      Pre-format detected on <span className="font-mono text-emerald-300">{drive}</span> — skips <span className="font-mono text-slate-300">dvd+rw-format</span> and jumps straight to recording (min <span className="font-mono text-slate-300">0500k</span> / <span className="font-mono text-slate-300">64k</span>), <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">growisofs -dvd-compat</span>, and temp cleanup.
+                    </>
+                  ) : (
+                    <>
+                      Automatically runs <span className="font-mono text-slate-300">dvd+rw-format</span> beforehand, adapts quality to 2.35 GB when under target (min <span className="font-mono text-slate-300">0500k</span> video / <span className="font-mono text-slate-300">64k</span> audio), executes <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">growisofs -dvd-compat</span>, and deletes the temporary MPG after burning while keeping live preview active.
+                    </>
+                  )}
                 </p>
               </section>
             </aside>

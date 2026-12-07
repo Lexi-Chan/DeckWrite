@@ -48,13 +48,13 @@ if [ "$TARGET_ARCH" = "i386" ]; then
   LINUX_FLAVOUR="686-pae"
   BROWSER_PKG="firefox-esr"
   NODE_LIST="nodejs"
-  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.0.2-legacy-xp-i386.iso"
+  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.1.0-legacy-xp-i386.iso"
 else
   DISTRO="trixie"
   LINUX_FLAVOUR="amd64"
   BROWSER_PKG="chromium"
   NODE_LIST="nodejs"
-  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.0.2-legacy-win7-amd64.iso"
+  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.1.0-legacy-win7-amd64.iso"
 fi
 
 WORK_DIR="$SCRIPT_DIR/work-legacy-pc-$TARGET_ARCH"

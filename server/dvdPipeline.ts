@@ -18,10 +18,16 @@ import type {
   LinuxAudioDevice,
   LinuxVideoDevice,
   OpticalDriveInfo,
+  QualityMode,
   StartJobPayload,
   SystemCapabilities,
   TvStandard,
 } from '../src/types/recorder';
+import {
+  formatVideoKbps,
+  planDiscBitrates,
+  TARGET_DISC_BYTES,
+} from '../src/lib/bitratePlanner';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +43,7 @@ const CORE_BINARIES: Array<{
 }> = [
   {
     name: 'ffmpeg',
-    requiredFor: 'Real-time 2500 kbps MPEG-2 / 96 kbps AC-3 encoding',
+    requiredFor: 'Real-time adaptive MPEG-2 / AC-3 encoding (min 0500k / 64k)',
     packageHint: 'ffmpeg',
   },
   {
@@ -410,6 +416,7 @@ export class DvdRecorderEngine extends EventEmitter {
   private stopRecordingResolver: (() => void) | null = null;
   private v4l2StreamClients = new Set<(chunk: Buffer) => void>();
   private previewProcess: ChildProcess | null = null;
+  private preFormattedDrives = new Set<string>();
 
   constructor() {
     super();
@@ -454,6 +461,7 @@ export class DvdRecorderEngine extends EventEmitter {
   }
 
   private createIdleState(): ActiveJobState {
+    const initialPlan = planDiscBitrates(7200, 'adaptive-235');
     return {
       jobId: null,
       phase: 'idle',
@@ -463,8 +471,11 @@ export class DvdRecorderEngine extends EventEmitter {
       tvStandard: 'ntsc',
       aspectRatio: '16:9',
       formatMode: 'quick',
-      videoBitrateKbps: 2500,
-      audioBitrateKbps: 96,
+      skipFormat: false,
+      preFormattedDrives: [],
+      qualityMode: 'adaptive-235',
+      videoBitrateKbps: initialPlan.videoBitrateKbps,
+      audioBitrateKbps: initialPlan.audioBitrateKbps,
       durationSeconds: 7200,
       elapsedSeconds: 0,
       remainingSeconds: 7200,
@@ -497,7 +508,11 @@ export class DvdRecorderEngine extends EventEmitter {
         this.state.durationSeconds - elapsed
       );
     }
-    return { ...this.state, logs: [...this.state.logs] };
+    return {
+      ...this.state,
+      preFormattedDrives: Array.from(this.preFormattedDrives),
+      logs: [...this.state.logs],
+    };
   }
 
   public getHistory(): CompletedJobRecord[] {
@@ -637,6 +652,9 @@ export class DvdRecorderEngine extends EventEmitter {
     }
     const validDrive = validateOpticalDevice(drive);
     const output = await this.runFormatStep(validDrive, formatMode);
+    this.preFormattedDrives.add(validDrive);
+    this.state.preFormattedDrives = Array.from(this.preFormattedDrives);
+    this.emit('state', this.getState());
     return { success: true, output };
   }
 
@@ -646,6 +664,9 @@ export class DvdRecorderEngine extends EventEmitter {
     }
     const validDrive = validateOpticalDevice(drive);
     await execFileAsync('eject', [validDrive], { timeout: 10000 });
+    this.preFormattedDrives.delete(validDrive);
+    this.state.preFormattedDrives = Array.from(this.preFormattedDrives);
+    this.emit('state', this.getState());
   }
 
   public async startJob(payload: StartJobPayload): Promise<ActiveJobState> {
@@ -657,15 +678,23 @@ export class DvdRecorderEngine extends EventEmitter {
     const volumeLabel = sanitizeVolumeLabel(payload.volumeLabel);
     const durationSeconds = Math.max(
       10,
-      Math.min(28800, Math.floor(Number(payload.durationSeconds) || 7200))
+      Math.min(36000, Math.floor(Number(payload.durationSeconds) || 7200))
     );
     const tvStandard: TvStandard = payload.tvStandard === 'pal' ? 'pal' : 'ntsc';
     const aspectRatio: AspectRatioMode =
       payload.aspectRatio === '4:3' ? '4:3' : '16:9';
     const formatMode: FormatMode =
       payload.formatMode === 'full' ? 'full' : 'quick';
+    const qualityMode: QualityMode =
+      payload.qualityMode === 'lock-235'
+        ? 'lock-235'
+        : payload.qualityMode === 'fixed-2500'
+        ? 'fixed-2500'
+        : 'adaptive-235';
     const captureEngine: CaptureEngineMode =
       payload.captureEngine === 'linux-v4l2' ? 'linux-v4l2' : 'browser-stream';
+
+    const plan = planDiscBitrates(durationSeconds, qualityMode);
 
     let validVideoDev: string | undefined;
     let validAudioDev: string | undefined;
@@ -695,18 +724,23 @@ export class DvdRecorderEngine extends EventEmitter {
     this.abortRequested = false;
 
     const tempMpgPath = path.join(jobDir, 'recording.mpg');
+    const skipFormat = this.preFormattedDrives.has(validDrive);
+    this.preFormattedDrives.delete(validDrive);
 
     this.state = {
       jobId,
-      phase: 'formatting',
+      phase: skipFormat ? 'recording' : 'formatting',
       captureEngine,
       drive: validDrive,
       volumeLabel,
       tvStandard,
       aspectRatio,
       formatMode,
-      videoBitrateKbps: 2500,
-      audioBitrateKbps: 96,
+      skipFormat,
+      preFormattedDrives: Array.from(this.preFormattedDrives),
+      qualityMode,
+      videoBitrateKbps: plan.videoBitrateKbps,
+      audioBitrateKbps: plan.audioBitrateKbps,
       durationSeconds,
       elapsedSeconds: 0,
       remainingSeconds: durationSeconds,
@@ -732,6 +766,12 @@ export class DvdRecorderEngine extends EventEmitter {
       tvStandard,
       aspectRatio,
       formatMode,
+      skipFormat,
+      qualityMode,
+      videoBitrateKbps: plan.videoBitrateKbps,
+      audioBitrateKbps: plan.audioBitrateKbps,
+      baselineGb: plan.baselineBytes / 1_000_000_000,
+      adapted: plan.adapted,
       durationSeconds,
       captureEngine,
       validVideoDev,
@@ -780,6 +820,12 @@ export class DvdRecorderEngine extends EventEmitter {
     tvStandard: TvStandard;
     aspectRatio: AspectRatioMode;
     formatMode: FormatMode;
+    skipFormat: boolean;
+    qualityMode: QualityMode;
+    videoBitrateKbps: number;
+    audioBitrateKbps: number;
+    baselineGb: number;
+    adapted: boolean;
     durationSeconds: number;
     captureEngine: CaptureEngineMode;
     validVideoDev?: string;
@@ -791,21 +837,36 @@ export class DvdRecorderEngine extends EventEmitter {
     let recordedBytes = 0;
 
     try {
-      // Phase 1: Format DVD-RW beforehand
-      this.setPhase('formatting');
-      this.appendLog(
-        'info',
-        `Step 1/5: Formatting DVD-RW in ${opts.validDrive} (${opts.formatMode} mode)...`
-      );
-      await this.runFormatStep(opts.validDrive, opts.formatMode);
-      if (this.abortRequested) throw new Error('Job aborted during formatting.');
+      // Phase 1: Format DVD-RW beforehand (skipped if already formatted via Format Now)
+      if (opts.skipFormat) {
+        this.appendLog(
+          'info',
+          `Step 1/5: Pre-format detected for ${opts.validDrive} — skipping dvd+rw-format and starting Record & Burn directly.`,
+          'recording'
+        );
+      } else {
+        this.setPhase('formatting');
+        this.appendLog(
+          'info',
+          `Step 1/5: Formatting DVD-RW in ${opts.validDrive} (${opts.formatMode} mode)...`
+        );
+        await this.runFormatStep(opts.validDrive, opts.formatMode);
+        if (this.abortRequested) throw new Error('Job aborted during formatting.');
+      }
 
-      // Phase 2: Real-Time MPG Recording (2500 kbps video, 96 kbps AC-3 audio)
+      // Phase 2: Real-Time MPG Recording (adaptive 2.35 GB target or configured bitrate)
       this.setPhase('recording');
       this.state.recordingStartedAt = new Date().toISOString();
+      const vStr = formatVideoKbps(opts.videoBitrateKbps);
+      if (opts.adapted) {
+        this.appendLog(
+          'info',
+          `Adaptive 2.35 GB Quality (${opts.qualityMode}): baseline ${opts.baselineGb.toFixed(2)} GB -> adapted to ${vStr} kbps MPEG-2 video / ${opts.audioBitrateKbps} kbps AC-3 audio (min 0500k / 64k).`
+        );
+      }
       this.appendLog(
         'info',
-        `Step 2/5: Recording real-time ${opts.tvStandard.toUpperCase()} DVD MPG (2500 kbps MPEG-2 / 96 kbps AC-3) for ${opts.durationSeconds}s -> ${opts.tempMpgPath}`
+        `Step 2/5: Recording real-time ${opts.tvStandard.toUpperCase()} DVD MPG (${vStr} kbps MPEG-2 / ${opts.audioBitrateKbps} kbps AC-3) for ${opts.durationSeconds}s -> ${opts.tempMpgPath}`
       );
       this.emit('state', this.getState());
 
@@ -825,9 +886,42 @@ export class DvdRecorderEngine extends EventEmitter {
         `Recording finished cleanly (${(recordedBytes / (1024 * 1024)).toFixed(2)} MB). Live preview remains active.`
       );
 
-      // Phase 3: Automatic DVD-Video Authoring (dvdauthor)
+      // Phase 3: Automatic DVD-Video Authoring (dvdauthor) + Pre-burn < 2.35 GB adaptive check
       this.setPhase('authoring');
-      this.state.authorProgressPct = 10;
+      this.state.authorProgressPct = 5;
+
+      if (
+        opts.qualityMode !== 'fixed-2500' &&
+        recordedBytes < TARGET_DISC_BYTES - 70_000_000
+      ) {
+        const actualDur = await this.probeDurationSeconds(
+          opts.tempMpgPath,
+          Math.max(10, this.state.elapsedSeconds || opts.durationSeconds)
+        );
+        const postPlan = planDiscBitrates(actualDur, opts.qualityMode);
+        if (postPlan.videoBitrateKbps > opts.videoBitrateKbps * 1.15) {
+          this.appendLog(
+            'info',
+            `Recorded MPG (${(recordedBytes / 1_000_000_000).toFixed(2)} GB) is under 2.35 GB — adapting to ${formatVideoKbps(postPlan.videoBitrateKbps)} kbps video / ${postPlan.audioBitrateKbps} kbps AC-3 before DVD authoring...`
+          );
+          recordedBytes = await this.adaptMpgBeforeAuthoring({
+            mpgPath: opts.tempMpgPath,
+            jobDir: opts.jobDir,
+            tvStandard: opts.tvStandard,
+            aspectRatio: opts.aspectRatio,
+            cpuProfile: opts.cpuProfile,
+            videoBitrateKbps: postPlan.videoBitrateKbps,
+            audioBitrateKbps: postPlan.audioBitrateKbps,
+          });
+          this.state.videoBitrateKbps = postPlan.videoBitrateKbps;
+          this.state.audioBitrateKbps = postPlan.audioBitrateKbps;
+          this.state.tempMpgBytes = recordedBytes;
+          this.emit('state', this.getState());
+          if (this.abortRequested) throw new Error('Job aborted during adaptive quality pass.');
+        }
+      }
+
+      this.state.authorProgressPct = 15;
       const dvdImageDir = path.join(opts.jobDir, 'DVD_IMAGE');
       this.appendLog(
         'info',
@@ -839,7 +933,7 @@ export class DvdRecorderEngine extends EventEmitter {
         opts.jobDir,
         opts.tvStandard,
         opts.aspectRatio,
-        opts.durationSeconds
+        this.state.elapsedSeconds || opts.durationSeconds
       );
       this.state.authorProgressPct = 100;
       if (this.abortRequested) throw new Error('Job aborted during authoring.');
@@ -999,6 +1093,8 @@ export class DvdRecorderEngine extends EventEmitter {
     tempMpgPath: string;
     tvStandard: TvStandard;
     aspectRatio: AspectRatioMode;
+    videoBitrateKbps: number;
+    audioBitrateKbps: number;
     durationSeconds: number;
     captureEngine: CaptureEngineMode;
     validVideoDev?: string;
@@ -1036,24 +1132,26 @@ export class DvdRecorderEngine extends EventEmitter {
       args.push('-t', String(opts.durationSeconds));
     }
 
-    // Output 1: DVD-Video MPEG-2 Program Stream at exact 2500 kbps video + 96 kbps AC-3 audio
+    // Output 1: DVD-Video MPEG-2 Program Stream at planned CBR video & AC-3 audio bitrates
+    const vBit = `${opts.videoBitrateKbps}k`;
+    const aBit = `${opts.audioBitrateKbps}k`;
     args.push(
       '-target',
       targetPreset,
       '-aspect',
       opts.aspectRatio,
       '-b:v',
-      '2500k',
+      vBit,
       '-minrate',
-      '2500k',
+      vBit,
       '-maxrate',
-      '2500k',
+      vBit,
       '-bufsize',
       '1835k',
       '-c:a',
       'ac3',
       '-b:a',
-      '96k',
+      aBit,
       '-ar',
       '48000',
       '-ac',
@@ -1202,6 +1300,106 @@ export class DvdRecorderEngine extends EventEmitter {
         }
       });
     });
+  }
+
+  private async probeDurationSeconds(
+    mpgPath: string,
+    fallbackSeconds: number
+  ): Promise<number> {
+    try {
+      const { stdout } = await execFileAsync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-show_entries',
+          'format=duration',
+          '-of',
+          'default=noprint_wrappers=1:nokey=1',
+          mpgPath,
+        ],
+        { timeout: 5000 }
+      );
+      const parsed = Number(stdout.trim());
+      if (Number.isFinite(parsed) && parsed >= 5) {
+        return Math.round(parsed);
+      }
+    } catch {
+      // fall back to elapsed seconds
+    }
+    return fallbackSeconds;
+  }
+
+  private async adaptMpgBeforeAuthoring(opts: {
+    mpgPath: string;
+    jobDir: string;
+    tvStandard: TvStandard;
+    aspectRatio: AspectRatioMode;
+    cpuProfile: CpuProfile;
+    videoBitrateKbps: number;
+    audioBitrateKbps: number;
+  }): Promise<number> {
+    const adaptedPath = path.join(opts.jobDir, 'recording.adapted.mpg');
+    const targetPreset = opts.tvStandard === 'pal' ? 'pal-dvd' : 'ntsc-dvd';
+    const vBit = `${opts.videoBitrateKbps}k`;
+    const aBit = `${opts.audioBitrateKbps}k`;
+    const args = [
+      '-hide_banner',
+      '-y',
+      '-i',
+      opts.mpgPath,
+      '-target',
+      targetPreset,
+      '-aspect',
+      opts.aspectRatio,
+      '-b:v',
+      vBit,
+      '-minrate',
+      vBit,
+      '-maxrate',
+      vBit,
+      '-bufsize',
+      '1835k',
+      '-c:a',
+      'ac3',
+      '-b:a',
+      aBit,
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+    ];
+    if (opts.cpuProfile === 'legacy-fast') {
+      args.push('-me_method', 'epzs', '-bf', '0', '-threads', '0');
+    }
+    args.push(adaptedPath);
+
+    this.appendLog('info', `Executing adaptive quality pass: ffmpeg ${args.join(' ')}`);
+
+    await new Promise<void>((resolve, reject) => {
+      const proc = spawn('ffmpeg', args, { shell: false });
+      this.activeChild = proc;
+      proc.stderr.on('data', (d: Buffer) => {
+        const line = d.toString('utf8').trim();
+        if (line && !line.startsWith('frame=')) {
+          this.appendLog('stderr', line);
+        }
+      });
+      proc.on('error', (err) => {
+        reject(new Error(`Adaptive ffmpeg pass failed: ${err.message}`));
+      });
+      proc.on('close', (code) => {
+        this.activeChild = null;
+        if (code === 0 && fs.existsSync(adaptedPath)) {
+          resolve();
+        } else {
+          reject(new Error(`Adaptive ffmpeg pass exited with code ${code}.`));
+        }
+      });
+    });
+
+    fs.renameSync(adaptedPath, opts.mpgPath);
+    return fs.statSync(opts.mpgPath).size;
   }
 
   private async runDvdAuthorStep(

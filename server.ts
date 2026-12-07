@@ -159,6 +159,12 @@ async function startServer() {
         tvStandard: body.tvStandard === 'pal' ? 'pal' : 'ntsc',
         aspectRatio: body.aspectRatio === '4:3' ? '4:3' : '16:9',
         formatMode: body.formatMode === 'full' ? 'full' : 'quick',
+        qualityMode:
+          body.qualityMode === 'lock-235'
+            ? 'lock-235'
+            : body.qualityMode === 'fixed-2500'
+            ? 'fixed-2500'
+            : 'adaptive-235',
         durationSeconds: Number(body.durationSeconds || 7200),
         linuxVideoDevice: body.linuxVideoDevice
           ? String(body.linuxVideoDevice)
@@ -239,9 +245,9 @@ async function startServer() {
   });
 
   // Debian .deb package & Universal OS kit download endpoints
-  const debFileName = 'deckwrite_1.0.2_all.deb';
+  const debFileName = 'deckwrite_1.1.0_all.deb';
   const debFilePath = path.resolve(currentDir, 'dist-deb', debFileName);
-  const kitFileName = 'deckwrite-os-kit-1.0.2.tar.gz';
+  const kitFileName = 'deckwrite-os-kit-1.1.0.tar.gz';
   const kitFilePath = path.resolve(currentDir, 'dist-deb', kitFileName);
 
   app.get('/api/package/deb/info', (_req, res) => {

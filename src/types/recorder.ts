@@ -3,6 +3,7 @@ export type TvStandard = 'ntsc' | 'pal';
 export type AspectRatioMode = '16:9' | '4:3';
 export type FormatMode = 'quick' | 'full';
 export type CpuProfile = 'standard' | 'legacy-fast';
+export type QualityMode = 'adaptive-235' | 'lock-235' | 'fixed-2500';
 
 export type JobPhase =
   | 'idle'
@@ -74,6 +75,9 @@ export interface ActiveJobState {
   tvStandard: TvStandard;
   aspectRatio: AspectRatioMode;
   formatMode: FormatMode;
+  skipFormat: boolean;
+  preFormattedDrives: string[];
+  qualityMode: QualityMode;
   videoBitrateKbps: number;
   audioBitrateKbps: number;
   durationSeconds: number;
@@ -111,6 +115,7 @@ export interface StartJobPayload {
   tvStandard: TvStandard;
   aspectRatio: AspectRatioMode;
   formatMode: FormatMode;
+  qualityMode?: QualityMode;
   durationSeconds: number;
   linuxVideoDevice?: string;
   linuxAudioDevice?: string;
