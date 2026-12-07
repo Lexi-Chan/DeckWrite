@@ -22,12 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install dependencies
         run: |
@@ -49,7 +49,7 @@ jobs:
           dpkg-deb --contents dist-deb/deckwrite_*_all.deb
 
       - name: Upload .deb and OS Kit artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deckwrite-deb-and-kit
           path: |
@@ -92,7 +92,7 @@ jobs:
           df -h
 
       - name: Download built .deb & OS kit
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: deckwrite-deb-and-kit
           path: dist-deb
@@ -120,7 +120,7 @@ jobs:
           done
 
       - name: Upload ${{ matrix.target }} image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deckwrite-os-${{ matrix.target }}
           path: os-work/${{ matrix.artifact }}.xz
@@ -132,13 +132,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-files
           merge-multiple: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release-files/*
           generate_release_notes: true
