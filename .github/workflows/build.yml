@@ -1,4 +1,4 @@
-name: Build DeckWrite Packages & OS Images
+name: Build & Release DeckWrite
 
 on:
   push:
@@ -11,14 +11,14 @@ on:
       build_os_images:
         description: 'Also compile full bootable PC ISO & Raspberry Pi IMG files'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build-deb-and-kit:
-    name: Build .deb & OS Builder Kit
+  build:
+    name: Build .deb & Publish Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,11 +56,22 @@ jobs:
             dist-deb/deckwrite_*_all.deb
             dist-deb/deckwrite-os-kit-*.tar.gz
 
+      - name: Publish .deb to GitHub Releases
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
+          files: |
+            dist-deb/deckwrite_*_all.deb
+            dist-deb/deckwrite-os-kit-*.tar.gz
+          generate_release_notes: true
+
   build-os-images:
     name: Build OS Image (${{ matrix.target }})
-    needs: build-deb-and-kit
+    needs: build
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.build_os_images == true ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_os_images == true) ||
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     strategy:
@@ -125,20 +136,36 @@ jobs:
           name: deckwrite-os-${{ matrix.target }}
           path: os-work/${{ matrix.artifact }}.xz
 
-  release:
-    name: Publish GitHub Release
-    needs: [build-deb-and-kit, build-os-images]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-deb-and-kit.result == 'success'
+  attach-os-images:
+    name: Attach OS Images to Release
+    needs: [build, build-os-images]
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      needs.build.result == 'success' &&
+      (needs.build-os-images.result == 'success' || needs.build-os-images.result == 'failure')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all built artifacts
+      - name: Download built OS images
         uses: actions/download-artifact@v8
         with:
-          path: release-files
+          pattern: deckwrite-os-*
+          path: release-images
           merge-multiple: true
 
-      - name: Create GitHub Release
+      - name: Check downloaded OS images
+        id: check
+        run: |
+          shopt -s nullglob
+          files=(release-images/*.xz)
+          echo "count=${#files[@]}" >> "$GITHUB_OUTPUT"
+          ls -lh release-images || true
+
+      - name: Attach OS images to GitHub Release
+        if: steps.check.outputs.count != '0'
         uses: softprops/action-gh-release@v3
         with:
-          files: release-files/*
-          generate_release_notes: true
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
+          files: release-images/*.xz
+
