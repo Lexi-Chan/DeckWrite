@@ -1,0 +1,18 @@
+[Unit]
+Description=DeckWrite Real-Time DVD-Video Recorder Appliance Service
+After=network.target sound.target systemd-udevd.service
+
+[Service]
+Type=simple
+User=deckwrite
+Group=video
+SupplementaryGroups=cdrom audio render plugdev
+WorkingDirectory=/opt/deckwrite
+Environment=NODE_ENV=production
+Environment=PORT=3000
+ExecStart=/usr/bin/node /opt/deckwrite/server.cjs
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

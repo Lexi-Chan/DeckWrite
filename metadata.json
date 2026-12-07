@@ -1,0 +1,6 @@
+{
+  "name": "DeckWrite",
+  "description": "Real-time DVD-Video recorder for Debian 13 with live capture preview, 2500 kbps MPEG-2 / 96 kbps AC-3 encoding, DVD-RW formatting, dvdauthor finalization, and automatic temp MPG cleanup.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
