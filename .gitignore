@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+dist-deb/
+.deb-staging/
+.kit-staging/
+os-builder/work-*
+os-builder/*.iso
+os-builder/*.img
+os-builder/*.deb
