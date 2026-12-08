@@ -40,17 +40,23 @@ A cross-platform, real-time DVD-Video recorder web application for **Linux/Debia
    ```
 3. Run `./install-macos.sh` (or drag `DeckWrite.app` into `/Applications`). Optical drive detection, erasing, and UDF burning use built-in `drutil` and `hdiutil`.
 
-### Debian / Linux (`.deb`)
-1. Download `deckwrite_*_all.deb` from **GitHub Releases** and install:
+### Debian / Linux (`.deb` or APT Repository)
+1. **APT Repository (GitHub Pages):** Once GitHub Pages is deployed from this repo's `docs/` Jekyll site (via GitHub Actions or branch `/docs`), add `https://<user>.github.io/<repo>/debian`:
+   ```bash
+   echo "deb [trusted=yes] https://<user>.github.io/<repo>/debian stable main" | sudo tee /etc/apt/sources.list.d/deckwrite.list
+   sudo apt update && sudo apt install deckwrite
+   ```
+2. **Or install manually from GitHub Releases:**
    ```bash
    sudo apt install ./deckwrite_1.1.0_all.deb
    sudo usermod -aG cdrom,video,audio $USER
    ```
-2. Log out/in if needed, then run `deckwrite` and open `http://127.0.0.1:3000`.
+3. Log out/in if needed, then run `deckwrite` and open `http://127.0.0.1:3000`.
 
 ### DeckWrite Remote (Android 4.4+ & iOS 8–27)
+- **iOS Jailbreak Repo (Cydia / Zebra / Sileo, iOS 8–27 Rootful & Rootless):** Add your GitHub Pages root URL (`https://<user>.github.io/<repo>/`) in Cydia, Zebra, or Sileo, or open it in Safari for one-tap install links (`io.deckwrite.remote`).
+- **iOS Sideload (`.ipa`):** Sideload `deckwrite-remote-1.1.0-ios.ipa` from GitHub Releases (TrollStore, AltStore, Sideloadly) or build [`mobile/ios/DeckWriteRemote.xcodeproj`](./mobile/ios/DeckWriteRemote.xcodeproj) in Xcode.
 - **Android (`4.4 KitKat` – Latest Android):** Sideload `deckwrite-remote-1.1.0-android.apk` from GitHub Releases or build [`mobile/android/`](./mobile/android) with Android Studio / Gradle.
-- **iOS (`8.0` – `27`):** Open [`mobile/ios/DeckWriteRemote.xcodeproj`](./mobile/ios/DeckWriteRemote.xcodeproj) in Xcode to build for any iOS 8–27 device.
 - **No-Install Legacy Web Browser:** On any Android 4.4 or iOS 8 device on the same Wi-Fi, open `http://<computer-ip>:3000/remote` (or view live endpoints in the desktop **Remote / UPnP** tab).
 
 ---
@@ -63,6 +69,8 @@ npm run dev                 # Start dev server on http://localhost:3000
 npm run build:deb           # Build Debian .deb + OS kit tarball -> dist-deb/
 npm run build:windows       # Build Windows x64 ZIP -> dist-deb/
 npm run build:macos         # Build macOS .app tarball -> dist-deb/
+npm run build:ios           # Build iOS 8-27 .ipa + rootful & rootless .deb -> dist-deb/
+npm run build:repo          # Build Debian APT + Cydia/Zebra/Sileo Jekyll repo -> docs/
 npm run build:crossplatform # Build Windows, macOS, and Android/iOS source bundles -> dist-deb/
 ```
 
@@ -70,11 +78,11 @@ npm run build:crossplatform # Build Windows, macOS, and Android/iOS source bundl
 
 ## GitHub Actions & Automated Releases
 
-The workflow in [`.github/workflows/build.yml`](./.github/workflows/build.yml) builds all desktop and mobile packages across **Ubuntu** and **Windows** runners on pushes to `main`/`master` and `v*` tags, and publishes to **GitHub Releases** via `softprops/action-gh-release@v3`:
+The workflow in [`.github/workflows/build.yml`](./.github/workflows/build.yml) builds all desktop and mobile packages across **Ubuntu** and **Windows** runners on pushes to `main`/`master` and `v*` tags, publishes to **GitHub Releases** via `softprops/action-gh-release@v3`, and builds/deploys the **Jekyll GitHub Pages** Debian APT + Cydia/Zebra/Sileo repository (`docs/`):
 - `deckwrite_*_all.deb` & `deckwrite-os-kit-*.tar.gz`
 - `deckwrite-*-windows-x64.zip` (with bundled portable `node.exe`)
 - `deckwrite-*-macos-universal.tar.gz`
-- `deckwrite-remote-*-android.apk`, `deckwrite-remote-*-android-source.zip`, & `deckwrite-remote-*-ios-source.zip`
+- `deckwrite-remote-*-android.apk`, `deckwrite-remote-*-ios.ipa`, `deckwrite-remote_*_iphoneos-arm.deb`, `deckwrite-remote_*_iphoneos-arm64.deb`, `deckwrite-remote-*-android-source.zip`, & `deckwrite-remote-*-ios-source.zip`
 - Bootable PC, Legacy x86, and Raspberry Pi `.iso.xz`/`.img.xz` images (on `v*` tags or manual `build_os_images = true`)
 
 ---

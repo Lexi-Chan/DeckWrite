@@ -1,0 +1,29 @@
+Origin: DeckWrite
+Label: DeckWrite
+Suite: stable
+Version: 1.1.0
+Codename: deckwrite
+Date: Tue, 08 Dec 2026 20:48:43 +0000
+Architectures: iphoneos-arm iphoneos-arm64
+Components: main
+Description: DeckWrite Remote (iOS 8-27 rootful & rootless) repository for Cydia, Zebra, and Sileo.
+MD5Sum:
+ 3d7b184a2f1edcb17337550cdc207337             1503 Packages
+ b9520890192d1aeecc955f5f4f684707              861 Packages.bz2
+ 69102456023a21c2c7e1cb8d2145ab59              728 Packages.gz
+ 593ae89f2fb09ef2e640a0e1856154ec              800 Packages.xz
+SHA1:
+ 539d77670e21fdeee1205b07cd0c76e93fc4873f             1503 Packages
+ a04885e62cd6841e92f607a2501525c45b951273              861 Packages.bz2
+ a61b0425cde9c7a66e8a753c91d320ac50e9d66e              728 Packages.gz
+ e5f8d39612b8082fce87dc14b7807964aebb0229              800 Packages.xz
+SHA256:
+ 97c9e0ef39a1dc40254ff38e7b6363616754ee053ab6f3b05a86e50f155b221a             1503 Packages
+ 035c8a8cac7cb123f4c552388a95903c59f5c69f1cf43491a9b58cd49843d246              861 Packages.bz2
+ 6e4ada31bb874a995e75a8e4ad6b04d2b4ae38a8b98e3feaca4b4c10eb3818e0              728 Packages.gz
+ 96749f1d8cfb1a2a252e01b326323e5153c13d45b51c61ebcba4d834350ffec0              800 Packages.xz
+SHA512:
+ 30babb04a02c8f756f52163326f06a62704719bc32c9792dc24d1f36b1d2e978bd783d440cf9f3c836bf6e00f10c9a77a8a450e4caa459cc7d790a55762466a2             1503 Packages
+ 7d8f8c8eeb3dc9756d7f5e4857db6cd0a200d39df7ae94aa05292dd8762fe549c80c37f19da8e62791957049d977bbc227df4edf1e32da399a60d587a9d703fd              861 Packages.bz2
+ a9bbbb491ad9e4d0dd7fcc7cb840cf3a50ba889ca95a5d162656e23cfe89ee80ced3a9f2840f0ecf091a52998dafb3afdba8d6ba7ad03a5fedd814e1ae4b9ecb              728 Packages.gz
+ ca4f08b618dd910615003d5101972d21e590d4c274cfc3a40e8ab8fb8deea0515a5a1b5660ee31cd83061ca1fd523239355ee8df9727dd4c9091b882dd1bbe74              800 Packages.xz

@@ -1,6 +1,7 @@
 #import "DWDeckClient.h"
+#import <dlfcn.h>
+#import <objc/message.h>
 @import AudioToolbox;
-@import AVFoundation;
 
 @interface DWMjpegStreamer () <NSURLSessionDataDelegate>
 @property (nonatomic, copy) NSString *urlString;
@@ -146,6 +147,28 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
     [self stop];
 }
 
+- (void)configurePlaybackAudioSession {
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class sessionCls = NSClassFromString(@"AVAudioSession");
+    if (!sessionCls) return;
+
+    typedef id (*SharedFn)(id, SEL);
+    id session = ((SharedFn)objc_msgSend)(sessionCls, NSSelectorFromString(@"sharedInstance"));
+    if (!session) return;
+
+    NSError *err = nil;
+    typedef BOOL (*SetCatFn)(id, SEL, NSString *, NSError *__autoreleasing *);
+    SEL setCatSel = NSSelectorFromString(@"setCategory:error:");
+    if ([session respondsToSelector:setCatSel]) {
+        ((SetCatFn)objc_msgSend)(session, setCatSel, @"AVAudioSessionCategoryPlayback", &err);
+    }
+    typedef BOOL (*SetActiveFn)(id, SEL, BOOL, NSError *__autoreleasing *);
+    SEL setActiveSel = NSSelectorFromString(@"setActive:error:");
+    if ([session respondsToSelector:setActiveSel]) {
+        ((SetActiveFn)objc_msgSend)(session, setActiveSel, YES, &err);
+    }
+}
+
 - (void)startWithUrlString:(NSString *)urlString {
     [self stop];
     if (!urlString || urlString.length == 0) return;
@@ -154,8 +177,7 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
     self.active = YES;
     self.queueStarted = NO;
 
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
-    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    [self configurePlaybackAudioSession];
 
     [self setupAudioQueue];
     [self openConnection];

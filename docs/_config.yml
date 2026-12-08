@@ -1,0 +1,17 @@
+title: DeckWrite APT & Cydia/Zebra/Sileo Repository
+description: Official Debian APT and iOS jailbreak (Cydia, Zebra, Sileo) repository for DeckWrite & DeckWrite Remote.
+markdown: kramdown
+include:
+  - CydiaIcon.png
+  - CydiaIcon@2x.png
+  - Release
+  - Release.gpg
+  - InRelease
+  - Packages
+  - Packages.gz
+  - Packages.bz2
+  - Packages.xz
+  - .well-known
+exclude:
+  - Gemfile
+  - Gemfile.lock

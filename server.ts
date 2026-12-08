@@ -152,7 +152,7 @@ async function startServer() {
           buf[2] === 0x52 &&
           buf[3] === 0x4a
         ) {
-          engine.pushRemotePreviewFrame(buf.subarray(4));
+          engine.pushRemotePreviewFrame(buf.subarray(4), true);
           return;
         }
         // Magic prefix 'DWRA' = Desktop live capture 22050Hz mono s16le PCM audio for mobile remote
@@ -835,6 +835,7 @@ async function startServer() {
   });
 
   app.get('/api/remote/preview.mjpeg', (req, res) => {
+    req.socket?.setNoDelay(true);
     const boundary = 'deckwriteframe';
     res.writeHead(200, {
       'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
@@ -842,8 +843,11 @@ async function startServer() {
       Connection: 'keep-alive',
     });
 
+    let lastSentAt = 0;
     const writeFrame = (jpeg: Buffer) => {
-      if (res.writableEnded) return;
+      if (res.writableEnded || res.destroyed) return;
+      if (res.writableLength > 512 * 1024) return; // drop frame for congested client instead of lagging behind 30 fps
+      lastSentAt = Date.now();
       res.write(
         `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
       );
@@ -854,7 +858,9 @@ async function startServer() {
     writeFrame(engine.getLatestPreviewJpeg());
     const remove = engine.addMjpegListener(writeFrame);
     const keepalive = setInterval(() => {
-      writeFrame(engine.getLatestPreviewJpeg());
+      if (Date.now() - lastSentAt >= 2800) {
+        writeFrame(engine.getLatestPreviewJpeg());
+      }
     }, 3000);
 
     req.on('close', () => {

@@ -200,7 +200,7 @@
 				INFOPLIST_FILE = DeckWriteRemote/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
 				MARKETING_VERSION = 1.1.0;
-				OTHER_LDFLAGS = "-framework AudioToolbox -framework AVFoundation";
+				OTHER_LDFLAGS = "-framework AudioToolbox";
 				PRODUCT_BUNDLE_IDENTIFIER = io.deckwrite.remote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
@@ -213,7 +213,7 @@
 				INFOPLIST_FILE = DeckWriteRemote/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
 				MARKETING_VERSION = 1.1.0;
-				OTHER_LDFLAGS = "-framework AudioToolbox -framework AVFoundation";
+				OTHER_LDFLAGS = "-framework AudioToolbox";
 				PRODUCT_BUNDLE_IDENTIFIER = io.deckwrite.remote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};

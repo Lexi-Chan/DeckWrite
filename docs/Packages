@@ -1,0 +1,33 @@
+Package: io.deckwrite.remote
+Name: DeckWrite Remote
+Version: 1.1.0
+Architecture: iphoneos-arm
+Section: Multimedia
+Maintainer: DeckWrite <hello@deckwrite.local>
+Author: DeckWrite
+Installed-Size: 450
+Depends: firmware (>= 8.0)
+Filename: debs/deckwrite-remote_1.1.0_iphoneos-arm.deb
+Size: 137032
+MD5sum: e95c97046db3044fc18e4d3584810ad2
+SHA1: a51a6289bb75c0bb4c1a91a4249b4820bf46a0a6
+SHA256: 5c8a79a50bb28c1eb223d9d75f2824643add01d62556844f6fb4f573a3f102bf
+SHA512: 865c0fce3214932db9391d1430e8768ca16d7967150eda9317b74e6b51ac1f3b03e1defaed5e9bbd3a2398b773823e4ef913e6037dd97888aba81eef7f36f83a
+Description: Remote UPnP deck control, 30 fps live preview (MJPEG + PCM audio), and recording scheduler for DeckWrite (Rootful iOS 8-16, iOS 8-27).
+
+Package: io.deckwrite.remote
+Name: DeckWrite Remote
+Version: 1.1.0
+Architecture: iphoneos-arm64
+Section: Multimedia
+Maintainer: DeckWrite <hello@deckwrite.local>
+Author: DeckWrite
+Installed-Size: 450
+Depends: firmware (>= 8.0)
+Filename: debs/deckwrite-remote_1.1.0_iphoneos-arm64.deb
+Size: 137080
+MD5sum: 8e8b5b9287df50f62ad37c46adac8758
+SHA1: 2dc674a618f950c4d1e3958e916333ea8a7ffdf0
+SHA256: b6169bd33c4d69f906ecb84351555fee19c77e53e6f9d10c6f85b2550e31a9ea
+SHA512: be212d235efb28ba1f8fd17b5e8e1ff2148c24e72ac923d2aedc0730d9ca92f0aeada372edf296c728e8096f9a573a820daf35b7fb818c3b80d7c579e089fead
+Description: Remote UPnP deck control, 30 fps live preview (MJPEG + PCM audio), and recording scheduler for DeckWrite (Rootless Dopamine/palera1n iOS 15-27, iOS 8-27).

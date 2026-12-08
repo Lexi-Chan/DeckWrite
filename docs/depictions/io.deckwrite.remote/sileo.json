@@ -1,0 +1,61 @@
+{
+  "minVersion": "0.1",
+  "class": "DepictionTabView",
+  "tintColor": "#DC2626",
+  "tabs": [
+    {
+      "tabname": "Details",
+      "class": "DepictionStackView",
+      "views": [
+        {
+          "class": "DepictionSubheaderView",
+          "title": "DeckWrite Remote",
+          "useBoldText": true,
+          "useBottomMargin": false
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Native iOS UPnP remote controller for **DeckWrite** (iOS 8.0 through iOS 27, rootful & rootless). Discover computers on Wi-Fi, schedule DVD-RW recordings with selectable video & audio devices, monitor format/burn progress, and watch the live 30 fps MJPEG + PCM audio capture preview."
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "Version",
+          "text": "1.1.0"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "Compatibility",
+          "text": "iOS 8.0 – 27 (Rootful & Rootless)"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "Architectures",
+          "text": "iphoneos-arm, iphoneos-arm64"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "Section",
+          "text": "Multimedia"
+        }
+      ]
+    },
+    {
+      "tabname": "Changelog",
+      "class": "DepictionStackView",
+      "views": [
+        {
+          "class": "DepictionSubheaderView",
+          "title": "1.1.0",
+          "useBoldText": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- Live 30 fps MJPEG capture preview + 22.05 kHz CoreAudio PCM streaming\n- Selectable video & audio capture devices when scheduling recordings\n- Rootful (iphoneos-arm) and Rootless (iphoneos-arm64) packages"
+        }
+      ]
+    }
+  ]
+}

@@ -920,6 +920,7 @@ export class DvdRecorderEngine extends EventEmitter {
   private mjpegListeners = new Set<(jpeg: Buffer) => void>();
   private latestPreviewJpeg: Buffer | null = null;
   private lastRemoteFrameAt = 0;
+  private lastBrowserFrameAt = 0;
   private lastRemoteViewerActivity = 0;
   private remoteSnapshotBusy = false;
   private remoteSamplerTimer: NodeJS.Timeout | null = null;
@@ -933,6 +934,9 @@ export class DvdRecorderEngine extends EventEmitter {
   private mp3Starting = false;
   private v4l2AudioDecoderProc: ChildProcess | null = null;
   private v4l2AudioStarting = false;
+  private v4l2MjpegDecoderProc: ChildProcess | null = null;
+  private v4l2MjpegStarting = false;
+  private v4l2MjpegOutBuf = Buffer.alloc(0);
   private v4l2WebmHeaderChunks: Buffer[] = [];
   private v4l2HeaderBytes = 0;
   private lastBrowserAudioAt = 0;
@@ -1209,12 +1213,16 @@ export class DvdRecorderEngine extends EventEmitter {
     }
   }
 
-  public pushRemotePreviewFrame(jpeg: Buffer): void {
+  public pushRemotePreviewFrame(jpeg: Buffer, fromBrowser = false): void {
     if (!jpeg || jpeg.length < 16 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) {
       return;
     }
     this.latestPreviewJpeg = jpeg;
-    this.lastRemoteFrameAt = Date.now();
+    const now = Date.now();
+    this.lastRemoteFrameAt = now;
+    if (fromBrowser) {
+      this.lastBrowserFrameAt = now;
+    }
     for (const listener of this.mjpegListeners) {
       try {
         listener(jpeg);
@@ -1230,6 +1238,14 @@ export class DvdRecorderEngine extends EventEmitter {
     this.emit('remote-viewer-change', this.isRemotePreviewRequested());
     return () => {
       this.mjpegListeners.delete(listener);
+      if (!this.isRemotePreviewRequested() && this.v4l2MjpegDecoderProc) {
+        try {
+          this.v4l2MjpegDecoderProc.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        this.v4l2MjpegDecoderProc = null;
+      }
       this.emit('remote-viewer-change', this.isRemotePreviewRequested());
     };
   }
@@ -1535,6 +1551,7 @@ export class DvdRecorderEngine extends EventEmitter {
   private resetV4l2AudioTap(): void {
     this.v4l2WebmHeaderChunks = [];
     this.v4l2HeaderBytes = 0;
+    this.v4l2MjpegOutBuf = Buffer.alloc(0);
     if (this.v4l2AudioDecoderProc) {
       try {
         this.v4l2AudioDecoderProc.kill('SIGTERM');
@@ -1542,6 +1559,14 @@ export class DvdRecorderEngine extends EventEmitter {
         // ignore
       }
       this.v4l2AudioDecoderProc = null;
+    }
+    if (this.v4l2MjpegDecoderProc) {
+      try {
+        this.v4l2MjpegDecoderProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.v4l2MjpegDecoderProc = null;
     }
   }
 
@@ -1599,23 +1624,136 @@ export class DvdRecorderEngine extends EventEmitter {
     }
   }
 
+  private async ensureV4l2MjpegTap(): Promise<void> {
+    if (this.v4l2MjpegDecoderProc || this.v4l2MjpegStarting) return;
+    if (!this.isRemotePreviewRequested()) return;
+    if (this.v4l2WebmHeaderChunks.length === 0) return;
+
+    this.v4l2MjpegStarting = true;
+    try {
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      if (!this.isRemotePreviewRequested()) return;
+      const proc = spawn(
+        ffmpegBin,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'webm',
+          '-i',
+          'pipe:0',
+          '-an',
+          '-s',
+          '480x270',
+          '-r',
+          '30',
+          '-q:v',
+          '6',
+          '-f',
+          'image2pipe',
+          '-vcodec',
+          'mjpeg',
+          'pipe:1',
+        ],
+        { shell: false }
+      );
+      this.v4l2MjpegDecoderProc = proc;
+      this.v4l2MjpegOutBuf = Buffer.alloc(0);
+
+      if (proc.stdin && proc.stdin.writable && this.v4l2WebmHeaderChunks.length > 0) {
+        proc.stdin.write(Buffer.concat(this.v4l2WebmHeaderChunks));
+      }
+
+      const soi = Buffer.from([0xff, 0xd8]);
+      const eoi = Buffer.from([0xff, 0xd9]);
+      proc.stdout.on('data', (chunk: Buffer) => {
+        this.v4l2MjpegOutBuf = Buffer.concat([this.v4l2MjpegOutBuf, chunk]);
+        if (this.v4l2MjpegOutBuf.length > 2 * 1024 * 1024) {
+          this.v4l2MjpegOutBuf = Buffer.alloc(0);
+          return;
+        }
+        while (true) {
+          const start = this.v4l2MjpegOutBuf.indexOf(soi);
+          if (start < 0) {
+            if (this.v4l2MjpegOutBuf.length > 1) {
+              this.v4l2MjpegOutBuf = this.v4l2MjpegOutBuf.subarray(
+                this.v4l2MjpegOutBuf.length - 1
+              );
+            }
+            break;
+          }
+          const end = this.v4l2MjpegOutBuf.indexOf(eoi, start + 2);
+          if (end < 0) {
+            if (start > 0) {
+              this.v4l2MjpegOutBuf = this.v4l2MjpegOutBuf.subarray(start);
+            }
+            break;
+          }
+          const frame = Buffer.from(
+            this.v4l2MjpegOutBuf.subarray(start, end + 2)
+          );
+          this.v4l2MjpegOutBuf = this.v4l2MjpegOutBuf.subarray(end + 2);
+          this.pushRemotePreviewFrame(frame, false);
+        }
+      });
+
+      proc.on('error', () => {
+        if (this.v4l2MjpegDecoderProc === proc) {
+          this.v4l2MjpegDecoderProc = null;
+        }
+      });
+      proc.on('close', () => {
+        if (this.v4l2MjpegDecoderProc === proc) {
+          this.v4l2MjpegDecoderProc = null;
+        }
+      });
+    } catch {
+      // ignore
+    } finally {
+      this.v4l2MjpegStarting = false;
+    }
+  }
+
   private feedV4l2AudioTap(webmChunk: Buffer): void {
     if (this.v4l2HeaderBytes < 16384) {
       this.v4l2WebmHeaderChunks.push(webmChunk);
       this.v4l2HeaderBytes += webmChunk.length;
     }
-    if (!this.isRemoteAudioRequested()) return;
-    if (Date.now() - this.lastBrowserAudioAt < 1500) return;
 
-    if (
-      this.v4l2AudioDecoderProc &&
-      this.v4l2AudioDecoderProc.stdin &&
-      !this.v4l2AudioDecoderProc.stdin.destroyed &&
-      this.v4l2AudioDecoderProc.stdin.writable
-    ) {
-      this.v4l2AudioDecoderProc.stdin.write(webmChunk);
-    } else if (!this.v4l2AudioStarting) {
-      void this.ensureV4l2AudioTap();
+    if (this.isRemoteAudioRequested() && Date.now() - this.lastBrowserAudioAt >= 1500) {
+      if (
+        this.v4l2AudioDecoderProc &&
+        this.v4l2AudioDecoderProc.stdin &&
+        !this.v4l2AudioDecoderProc.stdin.destroyed &&
+        this.v4l2AudioDecoderProc.stdin.writable
+      ) {
+        this.v4l2AudioDecoderProc.stdin.write(webmChunk);
+      } else if (!this.v4l2AudioStarting) {
+        void this.ensureV4l2AudioTap();
+      }
+    }
+
+    const wantDirectMjpeg =
+      this.isRemotePreviewRequested() && Date.now() - this.lastBrowserFrameAt > 750;
+    if (wantDirectMjpeg) {
+      if (
+        this.v4l2MjpegDecoderProc &&
+        this.v4l2MjpegDecoderProc.stdin &&
+        !this.v4l2MjpegDecoderProc.stdin.destroyed &&
+        this.v4l2MjpegDecoderProc.stdin.writable
+      ) {
+        this.v4l2MjpegDecoderProc.stdin.write(webmChunk);
+      } else if (!this.v4l2MjpegStarting) {
+        void this.ensureV4l2MjpegTap();
+      }
+    } else if (this.v4l2MjpegDecoderProc) {
+      try {
+        this.v4l2MjpegDecoderProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.v4l2MjpegDecoderProc = null;
     }
   }
 

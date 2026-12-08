@@ -16,13 +16,21 @@
     nav.navigationBar.barTintColor = barBg;
     nav.navigationBar.translucent = NO;
 
-    if (@available(iOS 13.0, *)) {
-        UINavigationBarAppearance *appearance = [[UINavigationBarAppearance alloc] init];
-        [appearance configureWithOpaqueBackground];
-        appearance.backgroundColor = barBg;
-        appearance.titleTextAttributes = @{ NSForegroundColorAttributeName: [UIColor whiteColor] };
-        nav.navigationBar.standardAppearance = appearance;
-        nav.navigationBar.scrollEdgeAppearance = appearance;
+    if ([nav.navigationBar respondsToSelector:@selector(setStandardAppearance:)]) {
+        Class appearanceClass = NSClassFromString(@"UINavigationBarAppearance");
+        if (appearanceClass) {
+            id appearance = [[appearanceClass alloc] init];
+            #pragma clang diagnostic push
+            #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            if ([appearance respondsToSelector:@selector(configureWithOpaqueBackground)]) {
+                [appearance performSelector:@selector(configureWithOpaqueBackground)];
+            }
+            [appearance setValue:barBg forKey:@"backgroundColor"];
+            [appearance setValue:@{ NSForegroundColorAttributeName: [UIColor whiteColor] } forKey:@"titleTextAttributes"];
+            [nav.navigationBar performSelector:@selector(setStandardAppearance:) withObject:appearance];
+            [nav.navigationBar performSelector:@selector(setScrollEdgeAppearance:) withObject:appearance];
+            #pragma clang diagnostic pop
+        }
     } else {
         nav.navigationBar.titleTextAttributes = @{ NSForegroundColorAttributeName: [UIColor whiteColor] };
     }

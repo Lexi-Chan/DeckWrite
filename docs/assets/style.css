@@ -1,0 +1,216 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: #0b0d10;
+  color: #e2e8f0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+}
+
+a {
+  color: #60a5fa;
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.dw-shell {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+.dw-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid #1e293b;
+}
+
+.dw-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.dw-icon {
+  border-radius: 12px;
+  border: 1px solid #334155;
+  flex-shrink: 0;
+}
+
+.dw-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.dw-subtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.dw-version-badge {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+
+.dw-card {
+  background: #12161f;
+  border: 1px solid #1e293b;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.dw-card h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: #f8fafc;
+}
+
+.dw-card p {
+  margin: 0 0 12px;
+  color: #cbd5e1;
+  font-size: 14px;
+}
+
+.dw-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.dw-btn {
+  display: inline-block;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #2563eb;
+  border: 1px solid #3b82f6;
+  cursor: pointer;
+}
+
+.dw-btn:hover {
+  text-decoration: none;
+  background: #1d4ed8;
+}
+
+.dw-btn-cydia {
+  background: #7c4a2d;
+  border-color: #9a5d3a;
+}
+
+.dw-btn-cydia:hover {
+  background: #673d25;
+}
+
+.dw-btn-zebra {
+  background: #1f2937;
+  border-color: #475569;
+}
+
+.dw-btn-zebra:hover {
+  background: #334155;
+}
+
+.dw-btn-sileo {
+  background: #0f766e;
+  border-color: #14b8a6;
+}
+
+.dw-btn-sileo:hover {
+  background: #0d625b;
+}
+
+.dw-btn-copy {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+.dw-code {
+  background: #080a0e;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 12px;
+  color: #e2e8f0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 8px 0 12px;
+}
+
+.dw-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 10px;
+}
+
+.dw-table th,
+.dw-table td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid #1e293b;
+}
+
+.dw-table th {
+  color: #94a3b8;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.dw-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.dw-warning {
+  background: #231618;
+  border: 1px solid #7f1d1d;
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 13px;
+  color: #fecaca;
+  margin-bottom: 20px;
+}
+
+.dw-footer {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid #1e293b;
+  color: #64748b;
+  font-size: 12px;
+}

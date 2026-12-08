@@ -1,0 +1,22 @@
+Package: deckwrite
+Version: 1.1.0
+Architecture: all
+Section: video
+Priority: optional
+Maintainer: DeckWrite Maintainers <deckwrite@localhost>
+Installed-Size: 2036
+Depends: nodejs (>= 18), ffmpeg, dvdauthor, dvd+rw-tools, genisoimage | xorriso, eject, v4l-utils, alsa-utils
+Recommends: pulseaudio-utils | pipewire-pulse, xdg-utils
+Filename: pool/main/d/deckwrite/deckwrite_1.1.0_all.deb
+Size: 382480
+MD5sum: 2c5cf3a675ce24165886ab758e562e49
+SHA1: 13e68562ded2dfdddcda6b4048dadba1e2223794
+SHA256: 0aa4348bb812e834367d12ed4fa6883e1170c7e0238fbcfe1ac9634b1da6292d
+SHA512: 072722f8e8a6462c6bc30ff7a11f9ff079af3415c2a69da560dbfdd43f7eae7d5a5da9b2ba6bead4e06d71c9775e7ac8c25c856f17cbdd2b1828efc1e1913d3d
+Description: Real-time DVD-Video recorder and disc burner for Debian 13
+ DeckWrite captures live video and selectable audio in real time at
+ 2500 kbps MPEG-2 video and 96 kbps AC-3 audio, formats DVD-RW media
+ beforehand via dvd+rw-format, runs timed recordings (e.g. 2 hours),
+ authors standalone-player compatible VIDEO_TS structures via dvdauthor,
+ burns finalized discs with growisofs -dvd-compat, and deletes temporary
+ MPG files after burning while keeping live A/V preview active.

@@ -289,7 +289,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     }
   };
 
-  // Push lightweight 480x270 JPEG preview frames to server while mobile remote viewers are watching
+  // Push lightweight 480x270 JPEG preview frames at 30 fps to server while mobile remote viewers are watching
   useEffect(() => {
     if (!remotePreviewRequested || !previewActive || !onRemotePreviewFrame) {
       return;
@@ -301,15 +301,23 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const targetIntervalMs = 1000 / 30;
     let stopped = false;
     let inFlight = false;
+    let lastPushAt = 0;
+    let rafId = 0;
+    let fallbackTimer: number | null = null;
 
-    const timer = window.setInterval(() => {
+    const captureOneFrame = () => {
       if (stopped || inFlight) return;
+      const now = performance.now();
+      if (now - lastPushAt < targetIntervalMs - 2) return;
+
       const videoEl = videoRef.current;
       if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) return;
 
       inFlight = true;
+      lastPushAt = now;
       try {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -331,16 +339,26 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
               });
           },
           'image/jpeg',
-          0.65
+          0.58
         );
       } catch {
         inFlight = false;
       }
-    }, 250);
+    };
+
+    const tick = () => {
+      if (stopped) return;
+      captureOneFrame();
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    // Secondary timer keeps pacing ticking even if rAF is coalesced
+    fallbackTimer = window.setInterval(captureOneFrame, 33);
 
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
     };
   }, [onRemotePreviewFrame, previewActive, remotePreviewRequested]);
 

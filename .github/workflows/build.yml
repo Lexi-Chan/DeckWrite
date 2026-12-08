@@ -15,6 +15,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   build:
@@ -118,7 +120,7 @@ jobs:
           path: dist-deb/deckwrite-*-macos-universal.tar.gz
 
   build-mobile:
-    name: Build DeckWrite Remote (Android APK & iOS Source)
+    name: Build DeckWrite Remote (Android APK, iOS IPA & Jailbreak DEB)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -150,6 +152,11 @@ jobs:
         working-directory: mobile/android
         run: gradle :app:assembleDebug --no-daemon
 
+      - name: Compile iOS 8–27 IPA & Jailbreak DEB packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends curl python3 dpkg libtinfo6 libxml2
+          node scripts/build-ios-packages.mjs
+
       - name: Package Mobile Remote Artifacts
         run: |
           node scripts/build-crossplatform.mjs --mobile
@@ -161,6 +168,9 @@ jobs:
           name: deckwrite-mobile-remote
           path: |
             dist-deb/deckwrite-remote-*-android.apk
+            dist-deb/deckwrite-remote-*-ios.ipa
+            dist-deb/deckwrite-remote_*_iphoneos-arm.deb
+            dist-deb/deckwrite-remote_*_iphoneos-arm64.deb
             dist-deb/deckwrite-remote-*-android-source.zip
             dist-deb/deckwrite-remote-*-ios-source.zip
 
@@ -210,6 +220,67 @@ jobs:
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
           files: release-assets/*
           generate_release_notes: true
+
+  deploy-pages:
+    name: Build & Deploy Jekyll APT + Cydia/Zebra/Sileo Repo
+    needs: [build, build-mobile]
+    if: >-
+      github.event_name != 'pull_request' &&
+      needs.build.result == 'success' &&
+      needs.build-mobile.result == 'success'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Configure GitHub Pages
+        id: pages
+        continue-on-error: true
+        uses: actions/configure-pages@v5
+
+      - name: Download Debian .deb artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-deb-and-kit
+          path: dist-deb
+
+      - name: Download Mobile .deb, .ipa & .apk artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-mobile-remote
+          path: dist-deb
+
+      - name: Generate Debian APT & Cydia/Zebra/Sileo repository inside docs/
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          node scripts/build-apt-repo.mjs --deb-dir dist-deb --out docs --include-downloads --base-url "${{ steps.pages.outputs.base_url }}"
+
+      - name: Build Jekyll site
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./docs
+          destination: ./_site
+
+      - name: Upload Pages artifact
+        if: steps.pages.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+      - name: Deploy to GitHub Pages
+        if: steps.pages.outcome == 'success'
+        id: deployment
+        uses: actions/deploy-pages@v4
 
   build-os-images:
     name: Build OS Image (${{ matrix.target }})

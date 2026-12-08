@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ page.title | default: site.title }}</title>
+  <meta name="description" content="{{ site.description }}">
+  <link rel="icon" type="image/png" href="{{ '/CydiaIcon.png' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <div class="dw-shell">
+    <header class="dw-header">
+      <div class="dw-brand">
+        <img src="{{ '/CydiaIcon.png' | relative_url }}" alt="DeckWrite" class="dw-icon" width="48" height="48">
+        <div>
+          <h1 class="dw-title">DeckWrite Package Repository</h1>
+          <p class="dw-subtitle">Debian APT &amp; iOS Cydia / Zebra / Sileo Repo (Rootful &amp; Rootless)</p>
+        </div>
+      </div>
+      <div class="dw-version-badge">v{{ site.data.repo.version | default: '1.1.0' }}</div>
+    </header>
+
+    <main class="dw-main">
+      {{ content }}
+    </main>
+
+    <footer class="dw-footer">
+      <p>Generated for GitHub Pages (Jekyll). Root URL serves Cydia / Zebra / Sileo; <code>/debian</code> serves Debian &amp; Ubuntu APT.</p>
+    </footer>
+  </div>
+</body>
+</html>
