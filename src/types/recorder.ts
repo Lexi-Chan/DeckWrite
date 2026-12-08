@@ -43,11 +43,12 @@ export interface LinuxVideoDevice {
 
 export interface LinuxAudioDevice {
   id: string;
-  backend: 'pulse' | 'alsa';
+  backend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
   label: string;
 }
 
 export interface SystemCapabilities {
+  hostOs: 'linux' | 'darwin' | 'win32' | 'other';
   platform: string;
   hostname: string;
   binaries: BinaryCheck[];
@@ -119,7 +120,7 @@ export interface StartJobPayload {
   durationSeconds: number;
   linuxVideoDevice?: string;
   linuxAudioDevice?: string;
-  linuxAudioBackend?: 'pulse' | 'alsa';
+  linuxAudioBackend?: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
   browserMimeType?: string;
   cpuProfile?: CpuProfile;
 }

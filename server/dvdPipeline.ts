@@ -31,12 +31,24 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const OPTICAL_DEVICE_RE = /^\/dev\/sr[0-9]{1,2}$/;
-const VIDEO_DEVICE_RE = /^\/dev\/video[0-9]{1,2}$/;
-const AUDIO_ID_RE = /^[a-zA-Z0-9_.:@\/,-]{1,128}$/;
+const LINUX_OPTICAL_RE = /^\/dev\/sr[0-9]{1,2}$/;
+const MACOS_OPTICAL_RE = /^(\/dev\/disk[0-9]{1,2}|drutil:[0-9]{1,2})$/;
+const WIN_OPTICAL_RE = /^[A-Z]:$/i;
+
+const LINUX_VIDEO_RE = /^\/dev\/video[0-9]{1,2}$/;
+const MACOS_VIDEO_RE = /^[0-9]{1,2}$/;
+const WIN_DSHOW_NAME_RE = /^[a-zA-Z0-9 _().:\-\[\]\/,&+#]{1,128}$/;
+
+const LINUX_AUDIO_ID_RE = /^[a-zA-Z0-9_.:@\/,-]{1,128}$/;
 const VOLUME_LABEL_RE = /^[A-Z0-9_]{1,32}$/;
 
-const CORE_BINARIES: Array<{
+export function getHostOs(): 'linux' | 'darwin' | 'win32' | 'other' {
+  const p = os.platform();
+  if (p === 'linux' || p === 'darwin' || p === 'win32') return p;
+  return 'other';
+}
+
+const LINUX_BINARIES: Array<{
   name: string;
   requiredFor: string;
   packageHint: string;
@@ -93,6 +105,65 @@ const CORE_BINARIES: Array<{
   },
 ];
 
+const MACOS_BINARIES: Array<{
+  name: string;
+  requiredFor: string;
+  packageHint: string;
+}> = [
+  {
+    name: 'ffmpeg',
+    requiredFor: 'Real-time adaptive MPEG-2 / AC-3 encoding & AVFoundation capture',
+    packageHint: 'ffmpeg',
+  },
+  {
+    name: 'dvdauthor',
+    requiredFor: 'VIDEO_TS / IFO / VOB authoring for ordinary DVD players',
+    packageHint: 'dvdauthor',
+  },
+  {
+    name: 'hdiutil',
+    requiredFor: 'Built-in macOS UDF ISO creation & DVD-Video burning',
+    packageHint: 'macOS built-in',
+  },
+  {
+    name: 'drutil',
+    requiredFor: 'Built-in macOS optical drive detection, RW erase & eject',
+    packageHint: 'macOS built-in',
+  },
+  {
+    name: 'mkisofs',
+    requiredFor: 'Optional DVD-Video UDF/ISO9660 mastering (cdrtools)',
+    packageHint: 'cdrtools',
+  },
+];
+
+const WINDOWS_BINARIES: Array<{
+  name: string;
+  requiredFor: string;
+  packageHint: string;
+}> = [
+  {
+    name: 'ffmpeg',
+    requiredFor: 'Real-time adaptive MPEG-2 / AC-3 encoding & DirectShow capture',
+    packageHint: 'Gyan.FFmpeg (winget/choco)',
+  },
+  {
+    name: 'dvdauthor',
+    requiredFor: 'VIDEO_TS / IFO / VOB authoring for ordinary DVD players',
+    packageHint: 'dvdauthor (choco/portable)',
+  },
+  {
+    name: 'powershell',
+    requiredFor: 'Built-in Windows IMAPI2 DVD-RW formatting, burning & tray eject',
+    packageHint: 'Windows built-in',
+  },
+  {
+    name: 'growisofs',
+    requiredFor: 'Optional dvd+rw-tools direct burner (IMAPI2 used if absent)',
+    packageHint: 'dvd+rw-tools (optional)',
+  },
+];
+
 function sanitizeVolumeLabel(raw: string): string {
   const cleaned = raw
     .toUpperCase()
@@ -104,7 +175,21 @@ function sanitizeVolumeLabel(raw: string): string {
 
 export function validateOpticalDevice(device: string): string {
   const trimmed = device.trim();
-  if (!OPTICAL_DEVICE_RE.test(trimmed)) {
+  const hostOs = getHostOs();
+  if (hostOs === 'win32') {
+    const normalized = trimmed.replace(/[\\/]+$/, '').toUpperCase();
+    if (!WIN_OPTICAL_RE.test(normalized)) {
+      throw new Error('Invalid Windows optical drive letter. Expected e.g. D: or E:.');
+    }
+    return normalized;
+  }
+  if (hostOs === 'darwin') {
+    if (!MACOS_OPTICAL_RE.test(trimmed)) {
+      throw new Error('Invalid macOS optical drive path. Expected drutil:1 or /dev/diskN.');
+    }
+    return trimmed;
+  }
+  if (!LINUX_OPTICAL_RE.test(trimmed)) {
     throw new Error('Invalid optical drive path. Expected /dev/sr0..sr99.');
   }
   return trimmed;
@@ -112,7 +197,20 @@ export function validateOpticalDevice(device: string): string {
 
 export function validateVideoDevice(device: string): string {
   const trimmed = device.trim();
-  if (!VIDEO_DEVICE_RE.test(trimmed)) {
+  const hostOs = getHostOs();
+  if (hostOs === 'darwin') {
+    if (!MACOS_VIDEO_RE.test(trimmed)) {
+      throw new Error('Invalid macOS AVFoundation video index. Expected 0..99.');
+    }
+    return trimmed;
+  }
+  if (hostOs === 'win32') {
+    if (!trimmed || trimmed.startsWith('-') || !WIN_DSHOW_NAME_RE.test(trimmed)) {
+      throw new Error('Invalid Windows DirectShow video device name.');
+    }
+    return trimmed;
+  }
+  if (!LINUX_VIDEO_RE.test(trimmed)) {
     throw new Error('Invalid V4L2 video device path. Expected /dev/video0..video99.');
   }
   return trimmed;
@@ -120,13 +218,76 @@ export function validateVideoDevice(device: string): string {
 
 export function validateAudioDeviceId(id: string): string {
   const trimmed = id.trim();
-  if (!trimmed || trimmed.startsWith('-') || !AUDIO_ID_RE.test(trimmed)) {
+  const hostOs = getHostOs();
+  if (hostOs === 'darwin') {
+    if (!MACOS_VIDEO_RE.test(trimmed)) {
+      throw new Error('Invalid macOS AVFoundation audio index. Expected 0..99.');
+    }
+    return trimmed;
+  }
+  if (hostOs === 'win32') {
+    if (!trimmed || trimmed.startsWith('-') || !WIN_DSHOW_NAME_RE.test(trimmed)) {
+      throw new Error('Invalid Windows DirectShow audio device name.');
+    }
+    return trimmed;
+  }
+  if (!trimmed || trimmed.startsWith('-') || !LINUX_AUDIO_ID_RE.test(trimmed)) {
     throw new Error('Invalid Linux audio device identifier.');
   }
   return trimmed;
 }
 
 async function resolveBinary(name: string): Promise<string | null> {
+  const hostOs = getHostOs();
+  const exeName = hostOs === 'win32' && !name.endsWith('.exe') ? `${name}.exe` : name;
+
+  // Check bundled bin/ beside executable first (supports portable Windows/macOS packages)
+  const localCandidates = [
+    path.join(process.cwd(), 'bin', exeName),
+    path.join(path.dirname(process.argv[1] || process.cwd()), 'bin', exeName),
+  ];
+  for (const c of localCandidates) {
+    if (fs.existsSync(c)) return c;
+  }
+
+  if (hostOs === 'win32') {
+    try {
+      const { stdout } = await execFileAsync('where', [exeName], { timeout: 2500 });
+      const first = stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find(Boolean);
+      if (first) return first;
+    } catch {
+      // fall through to standard Windows paths
+    }
+    const winCandidates = [
+      `C:\\Program Files\\ffmpeg\\bin\\${exeName}`,
+      `C:\\Program Files\\dvdauthor\\${exeName}`,
+      `C:\\Program Files\\dvdauthor\\bin\\${exeName}`,
+      `C:\\Program Files\\cdrtools\\${exeName}`,
+      `C:\\ProgramData\\chocolatey\\bin\\${exeName}`,
+      `C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\${exeName}`,
+    ];
+    for (const c of winCandidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return null;
+  }
+
+  if (hostOs === 'darwin') {
+    const macCandidates = [
+      `/opt/homebrew/bin/${name}`,
+      `/usr/local/bin/${name}`,
+      `/usr/bin/${name}`,
+      `/usr/sbin/${name}`,
+      `/bin/${name}`,
+    ];
+    for (const c of macCandidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+
   try {
     const { stdout } = await execFileAsync('which', [name], { timeout: 2500 });
     const p = stdout.trim().split('\n')[0];
@@ -134,6 +295,10 @@ async function resolveBinary(name: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+async function resolveBinaryOrDefault(name: string): Promise<string> {
+  return (await resolveBinary(name)) || name;
 }
 
 async function getTempDirFreeBytes(): Promise<number | null> {
@@ -145,6 +310,11 @@ async function getTempDirFreeBytes(): Promise<number | null> {
   }
 }
 
+function parseDrutilDriveIndex(device: string): string | null {
+  const m = device.match(/^drutil:(\d{1,2})$/);
+  return m ? m[1] : null;
+}
+
 export async function inspectDiscMedia(device: string): Promise<{
   mediaStatus: string;
   isRewritable: boolean;
@@ -153,6 +323,121 @@ export async function inspectDiscMedia(device: string): Promise<{
   rawInfo: string;
 }> {
   const validDevice = validateOpticalDevice(device);
+  const hostOs = getHostOs();
+
+  if (hostOs === 'darwin') {
+    try {
+      const idx = parseDrutilDriveIndex(validDevice);
+      const args = idx ? ['-drive', idx, 'status'] : ['status'];
+      const { stdout } = await execFileAsync('drutil', args, { timeout: 8000 });
+      const raw = stdout.trim();
+      if (/No Media Inserted/i.test(raw)) {
+        return {
+          mediaStatus: 'No disc inserted',
+          isRewritable: false,
+          isBlank: false,
+          freeBytes: null,
+          rawInfo: raw,
+        };
+      }
+      const typeMatch = raw.match(/Type:\s*([^\n]+)/i);
+      const isRewritable = /DVD-RW|DVD\+RW|DVD-RAM|CD-RW/i.test(raw);
+      const isBlank = /Blank:\s*Yes|Status:\s*Blank/i.test(raw);
+      return {
+        mediaStatus: typeMatch ? typeMatch[1].trim() : 'Media detected',
+        isRewritable,
+        isBlank,
+        freeBytes: 4_700_000_000,
+        rawInfo: raw,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        mediaStatus: 'Unable to read disc media via drutil',
+        isRewritable: false,
+        isBlank: false,
+        freeBytes: null,
+        rawInfo: msg,
+      };
+    }
+  }
+
+  if (hostOs === 'win32') {
+    try {
+      const psScript = `
+$target = ($env:DECKWRITE_DRIVE).TrimEnd('\\')
+$dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
+foreach ($id in $dm) {
+  $rec = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+  $rec.InitializeDiscRecorder($id)
+  $vols = @($rec.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
+  if ($vols -contains $target.ToUpper()) {
+    $fmt = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
+    if ($fmt.IsRecorderSupported($rec)) {
+      $fmt.Recorder = $rec
+      $type = $fmt.CurrentPhysicalMediaType
+      $blank = $fmt.MediaHeuristicallyBlank
+      $free = [int64]$fmt.FreeSectorsOnMedia * 2048
+      [PSCustomObject]@{
+        Loaded = $fmt.IsCurrentMediaSupported($rec)
+        MediaType = [string]$type
+        Blank = [bool]$blank
+        FreeBytes = $free
+        Vendor = ($rec.VendorId).Trim()
+        Model = ($rec.ProductId).Trim()
+      } | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+}
+`;
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        {
+          timeout: 10000,
+          env: { ...process.env, DECKWRITE_DRIVE: validDevice },
+        }
+      );
+      const line = stdout.trim();
+      if (!line) {
+        return {
+          mediaStatus: 'No disc inserted',
+          isRewritable: false,
+          isBlank: false,
+          freeBytes: null,
+          rawInfo: '',
+        };
+      }
+      const parsed = JSON.parse(line) as {
+        Loaded?: boolean;
+        MediaType?: string;
+        Blank?: boolean;
+        FreeBytes?: number;
+      };
+      return {
+        mediaStatus: parsed.Loaded
+          ? `Disc ready (IMAPI2 type ${parsed.MediaType || 'DVD'})`
+          : 'Disc inserted (format required)',
+        isRewritable: true,
+        isBlank: Boolean(parsed.Blank),
+        freeBytes: typeof parsed.FreeBytes === 'number' ? parsed.FreeBytes : 4_700_000_000,
+        rawInfo: line,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        mediaStatus: /no media|tray|0xC0AA/i.test(msg)
+          ? 'No disc inserted'
+          : 'Optical drive present (ready)',
+        isRewritable: true,
+        isBlank: false,
+        freeBytes: null,
+        rawInfo: msg,
+      };
+    }
+  }
+
   if (!fs.existsSync(validDevice)) {
     return {
       mediaStatus: 'Device node not present on this host',
@@ -163,8 +448,9 @@ export async function inspectDiscMedia(device: string): Promise<{
     };
   }
   try {
+    const mediainfoBin = await resolveBinaryOrDefault('dvd+rw-mediainfo');
     const { stdout, stderr } = await execFileAsync(
-      'dvd+rw-mediainfo',
+      mediainfoBin,
       [validDevice],
       { timeout: 10000 }
     );
@@ -208,6 +494,72 @@ export async function inspectDiscMedia(device: string): Promise<{
 
 export async function listOpticalDrives(): Promise<OpticalDriveInfo[]> {
   const drives: OpticalDriveInfo[] = [];
+  const hostOs = getHostOs();
+
+  if (hostOs === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('drutil', ['list'], { timeout: 5000 });
+      for (const line of stdout.split('\n')) {
+        const m = line.match(/^\s*(\d+)\s+(.+)$/);
+        if (m) {
+          const device = `drutil:${m[1]}`;
+          const model = m[2].trim();
+          const media = await inspectDiscMedia(device);
+          drives.push({
+            device,
+            model,
+            vendor: 'Apple/USB',
+            size: '4.7G',
+            ...media,
+          });
+        }
+      }
+    } catch {
+      // ignore if no optical drives
+    }
+    return drives;
+  }
+
+  if (hostOs === 'win32') {
+    try {
+      const psScript = `
+Get-CimInstance Win32_CDROMDrive | ForEach-Object {
+  [PSCustomObject]@{
+    Drive = $_.Drive
+    Caption = $_.Caption
+    MediaLoaded = [bool]$_.MediaLoaded
+    MediaType = $_.MediaType
+  }
+} | ConvertTo-Json -Compress
+`;
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        { timeout: 6000 }
+      );
+      const rawJson = stdout.trim();
+      if (rawJson) {
+        const parsed = JSON.parse(rawJson);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of list) {
+          if (!item?.Drive) continue;
+          const driveLetter = String(item.Drive).trim().toUpperCase();
+          const media = await inspectDiscMedia(driveLetter);
+          drives.push({
+            device: driveLetter,
+            model: String(item.Caption || 'Optical DVD Writer').trim(),
+            vendor: '',
+            size: '4.7G',
+            ...media,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return drives;
+  }
+
   try {
     const { stdout } = await execFileAsync(
       'lsblk',
@@ -242,7 +594,6 @@ export async function listOpticalDrives(): Promise<OpticalDriveInfo[]> {
       });
     }
   } catch {
-    // Fallback check for /dev/sr0 if lsblk unavailable
     if (fs.existsSync('/dev/sr0')) {
       const media = await inspectDiscMedia('/dev/sr0');
       drives.push({
@@ -257,7 +608,113 @@ export async function listOpticalDrives(): Promise<OpticalDriveInfo[]> {
   return drives;
 }
 
+async function listMacAvFoundationDevices(): Promise<{
+  video: LinuxVideoDevice[];
+  audio: LinuxAudioDevice[];
+}> {
+  const video: LinuxVideoDevice[] = [];
+  const audio: LinuxAudioDevice[] = [];
+  try {
+    const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+    const result = await new Promise<string>((resolve) => {
+      const proc = spawn(
+        ffmpegBin,
+        ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+        { shell: false }
+      );
+      let out = '';
+      proc.stderr.on('data', (d: Buffer) => {
+        out += d.toString('utf8');
+      });
+      proc.on('close', () => resolve(out));
+      proc.on('error', () => resolve(''));
+    });
+
+    let section: 'none' | 'video' | 'audio' = 'none';
+    for (const line of result.split('\n')) {
+      if (/AVFoundation video devices:/i.test(line)) {
+        section = 'video';
+        continue;
+      }
+      if (/AVFoundation audio devices:/i.test(line)) {
+        section = 'audio';
+        continue;
+      }
+      const m = line.match(/\[(\d+)\]\s+(.+)$/);
+      if (m) {
+        const idx = m[1];
+        const label = m[2].trim();
+        if (section === 'video') {
+          video.push({ device: idx, name: `[${idx}] ${label}` });
+        } else if (section === 'audio') {
+          audio.push({
+            id: idx,
+            backend: 'avfoundation',
+            label: `AVFoundation [${idx}] ${label}`,
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { video, audio };
+}
+
+async function listWindowsDirectShowDevices(): Promise<{
+  video: LinuxVideoDevice[];
+  audio: LinuxAudioDevice[];
+}> {
+  const video: LinuxVideoDevice[] = [];
+  const audio: LinuxAudioDevice[] = [];
+  try {
+    const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+    const result = await new Promise<string>((resolve) => {
+      const proc = spawn(
+        ffmpegBin,
+        ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
+        { shell: false }
+      );
+      let out = '';
+      proc.stderr.on('data', (d: Buffer) => {
+        out += d.toString('utf8');
+      });
+      proc.on('close', () => resolve(out));
+      proc.on('error', () => resolve(''));
+    });
+
+    for (const line of result.split(/\r?\n/)) {
+      const m = line.match(/"([^"]+)"\s+\((video|audio)\)/i);
+      if (m) {
+        const devName = m[1].trim();
+        const kind = m[2].toLowerCase();
+        if (!WIN_DSHOW_NAME_RE.test(devName)) continue;
+        if (kind === 'video') {
+          video.push({ device: devName, name: devName });
+        } else {
+          audio.push({
+            id: devName,
+            backend: 'dshow',
+            label: `DirectShow: ${devName}`,
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { video, audio };
+}
+
 export async function listLinuxVideoDevices(): Promise<LinuxVideoDevice[]> {
+  const hostOs = getHostOs();
+  if (hostOs === 'darwin') {
+    return (await listMacAvFoundationDevices()).video;
+  }
+  if (hostOs === 'win32') {
+    return (await listWindowsDirectShowDevices()).video;
+  }
+
   const devices: LinuxVideoDevice[] = [];
   try {
     const sysDir = '/sys/class/video4linux';
@@ -286,6 +743,14 @@ export async function listLinuxVideoDevices(): Promise<LinuxVideoDevice[]> {
 }
 
 export async function listLinuxAudioDevices(): Promise<LinuxAudioDevice[]> {
+  const hostOs = getHostOs();
+  if (hostOs === 'darwin') {
+    return (await listMacAvFoundationDevices()).audio;
+  }
+  if (hostOs === 'win32') {
+    return (await listWindowsDirectShowDevices()).audio;
+  }
+
   const devices: LinuxAudioDevice[] = [];
   // PipeWire / PulseAudio sources (preferred on Debian 13 desktop)
   try {
@@ -332,8 +797,16 @@ export async function listLinuxAudioDevices(): Promise<LinuxAudioDevice[]> {
 }
 
 export async function getSystemCapabilities(): Promise<SystemCapabilities> {
+  const hostOs = getHostOs();
+  const binarySpec =
+    hostOs === 'darwin'
+      ? MACOS_BINARIES
+      : hostOs === 'win32'
+      ? WINDOWS_BINARIES
+      : LINUX_BINARIES;
+
   const binaryChecks: BinaryCheck[] = await Promise.all(
-    CORE_BINARIES.map(async (b) => {
+    binarySpec.map(async (b) => {
       const binPath = await resolveBinary(b.name);
       return {
         name: b.name,
@@ -345,28 +818,49 @@ export async function getSystemCapabilities(): Promise<SystemCapabilities> {
     })
   );
 
-  // genisoimage or mkisofs satisfies ISO generation
-  const hasIsoTool =
-    binaryChecks.find((b) => b.name === 'genisoimage')?.installed ||
-    Boolean(await resolveBinary('mkisofs'));
+  let allCoreInstalled = false;
+  let aptInstallCommand = '';
 
-  const coreNames = ['ffmpeg', 'dvdauthor', 'dvd+rw-format', 'growisofs'];
-  const allCoreInstalled =
-    coreNames.every((n) => binaryChecks.find((b) => b.name === n)?.installed) &&
-    hasIsoTool;
-
-  const missingPackages = Array.from(
-    new Set(
-      binaryChecks
-        .filter((b) => !b.installed)
-        .map((b) => b.packageHint)
-    )
-  );
-
-  const aptInstallCommand =
-    missingPackages.length > 0
-      ? `sudo apt update && sudo apt install -y ${missingPackages.join(' ')}`
-      : 'sudo apt install -y ffmpeg dvdauthor dvd+rw-tools genisoimage eject v4l-utils alsa-utils pulseaudio-utils';
+  if (hostOs === 'darwin') {
+    const hasFfmpeg = binaryChecks.find((b) => b.name === 'ffmpeg')?.installed;
+    const hasDvdauthor = binaryChecks.find((b) => b.name === 'dvdauthor')?.installed;
+    const hasHdiutil = binaryChecks.find((b) => b.name === 'hdiutil')?.installed;
+    allCoreInstalled = Boolean(hasFfmpeg && hasDvdauthor && hasHdiutil);
+    const missingMac = binaryChecks
+      .filter((b) => !b.installed && b.packageHint !== 'macOS built-in')
+      .map((b) => b.packageHint);
+    aptInstallCommand =
+      missingMac.length > 0
+        ? `brew install ${missingMac.join(' ')}`
+        : 'brew install ffmpeg dvdauthor cdrtools';
+  } else if (hostOs === 'win32') {
+    const hasFfmpeg = binaryChecks.find((b) => b.name === 'ffmpeg')?.installed;
+    const hasDvdauthor = binaryChecks.find((b) => b.name === 'dvdauthor')?.installed;
+    const hasPs = binaryChecks.find((b) => b.name === 'powershell')?.installed;
+    allCoreInstalled = Boolean(hasFfmpeg && hasDvdauthor && hasPs);
+    aptInstallCommand =
+      'winget install Gyan.FFmpeg && choco install dvdauthor cdrtools -y';
+  } else {
+    // genisoimage or mkisofs satisfies ISO generation on Linux
+    const hasIsoTool =
+      binaryChecks.find((b) => b.name === 'genisoimage')?.installed ||
+      Boolean(await resolveBinary('mkisofs'));
+    const coreNames = ['ffmpeg', 'dvdauthor', 'dvd+rw-format', 'growisofs'];
+    allCoreInstalled =
+      coreNames.every((n) => binaryChecks.find((b) => b.name === n)?.installed) &&
+      hasIsoTool;
+    const missingPackages = Array.from(
+      new Set(
+        binaryChecks
+          .filter((b) => !b.installed)
+          .map((b) => b.packageHint)
+      )
+    );
+    aptInstallCommand =
+      missingPackages.length > 0
+        ? `sudo apt update && sudo apt install -y ${missingPackages.join(' ')}`
+        : 'sudo apt install -y ffmpeg dvdauthor dvd+rw-tools genisoimage eject v4l-utils alsa-utils pulseaudio-utils';
+  }
 
   const [opticalDrives, linuxVideoDevices, linuxAudioDevices, tempDirFreeBytes] =
     await Promise.all([
@@ -377,6 +871,7 @@ export async function getSystemCapabilities(): Promise<SystemCapabilities> {
     ]);
 
   return {
+    hostOs,
     platform: `${os.platform()} ${os.release()} (${os.arch()})`,
     hostname: os.hostname(),
     binaries: binaryChecks,
@@ -462,11 +957,14 @@ export class DvdRecorderEngine extends EventEmitter {
 
   private createIdleState(): ActiveJobState {
     const initialPlan = planDiscBitrates(7200, 'adaptive-235');
+    const hostOs = getHostOs();
+    const defaultDrive =
+      hostOs === 'win32' ? 'D:' : hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0';
     return {
       jobId: null,
       phase: 'idle',
       captureEngine: 'browser-stream',
-      drive: '/dev/sr0',
+      drive: defaultDrive,
       volumeLabel: 'DECKWRITE_DVD',
       tvStandard: 'ntsc',
       aspectRatio: '16:9',
@@ -573,26 +1071,38 @@ export class DvdRecorderEngine extends EventEmitter {
   public async startStandbyV4l2Preview(
     videoDevice: string,
     audioDevice?: string,
-    audioBackend: 'pulse' | 'alsa' = 'pulse'
+    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow' = 'pulse'
   ): Promise<void> {
     this.stopStandbyV4l2Preview();
     if (this.isBusy() && this.state.captureEngine === 'linux-v4l2') {
       return; // active recording already feeds preview listeners
     }
+    const hostOs = getHostOs();
     const validVideo = validateVideoDevice(videoDevice);
-    const args: string[] = [
-      '-hide_banner',
-      '-loglevel',
-      'warning',
-      '-f',
-      'v4l2',
-      '-i',
-      validVideo,
-    ];
-    if (audioDevice) {
-      const validAudio = validateAudioDeviceId(audioDevice);
-      args.push('-f', audioBackend === 'alsa' ? 'alsa' : 'pulse', '-i', validAudio);
+    const validAudio = audioDevice ? validateAudioDeviceId(audioDevice) : undefined;
+    const args: string[] = ['-hide_banner', '-loglevel', 'warning'];
+
+    if (hostOs === 'darwin') {
+      args.push(
+        '-f',
+        'avfoundation',
+        '-framerate',
+        '29.97',
+        '-i',
+        `${validVideo}:${validAudio ?? 'none'}`
+      );
+    } else if (hostOs === 'win32') {
+      const dshowInput = validAudio
+        ? `video=${validVideo}:audio=${validAudio}`
+        : `video=${validVideo}`;
+      args.push('-f', 'dshow', '-i', dshowInput);
+    } else {
+      args.push('-f', 'v4l2', '-i', validVideo);
+      if (validAudio) {
+        args.push('-f', audioBackend === 'alsa' ? 'alsa' : 'pulse', '-i', validAudio);
+      }
     }
+
     args.push(
       '-c:v',
       'libvpx',
@@ -601,18 +1111,20 @@ export class DvdRecorderEngine extends EventEmitter {
       '-cpu-used',
       '8',
       '-b:v',
-      '1200k',
-      '-vf',
-      'yadif'
+      '1200k'
     );
-    if (audioDevice) {
+    if (hostOs === 'linux') {
+      args.push('-vf', 'yadif');
+    }
+    if (validAudio) {
       args.push('-c:a', 'libopus', '-b:a', '96k');
     } else {
       args.push('-an');
     }
     args.push('-f', 'webm', 'pipe:1');
 
-    const proc = spawn('ffmpeg', args, { shell: false });
+    const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+    const proc = spawn(ffmpegBin, args, { shell: false });
     this.previewProcess = proc;
     proc.stdout.on('data', (chunk: Buffer) => {
       for (const listener of this.v4l2StreamClients) {
@@ -663,7 +1175,36 @@ export class DvdRecorderEngine extends EventEmitter {
       throw new Error('Cannot eject disc while a job is active.');
     }
     const validDrive = validateOpticalDevice(drive);
-    await execFileAsync('eject', [validDrive], { timeout: 10000 });
+    const hostOs = getHostOs();
+    if (hostOs === 'darwin') {
+      const idx = parseDrutilDriveIndex(validDrive);
+      const args = idx ? ['-drive', idx, 'eject'] : ['eject'];
+      await execFileAsync('drutil', args, { timeout: 10000 });
+    } else if (hostOs === 'win32') {
+      const psScript = `
+$target = ($env:DECKWRITE_DRIVE).TrimEnd('\\')
+$dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
+foreach ($id in $dm) {
+  $rec = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+  $rec.InitializeDiscRecorder($id)
+  $vols = @($rec.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
+  if ($vols -contains $target.ToUpper()) {
+    $rec.EjectMedia()
+    exit 0
+  }
+}
+`;
+      await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        {
+          timeout: 10000,
+          env: { ...process.env, DECKWRITE_DRIVE: validDrive },
+        }
+      );
+    } else {
+      await execFileAsync('eject', [validDrive], { timeout: 10000 });
+    }
     this.preFormattedDrives.delete(validDrive);
     this.state.preFormattedDrives = Array.from(this.preFormattedDrives);
     this.emit('state', this.getState());
@@ -700,7 +1241,7 @@ export class DvdRecorderEngine extends EventEmitter {
     let validAudioDev: string | undefined;
     if (captureEngine === 'linux-v4l2') {
       if (!payload.linuxVideoDevice) {
-        throw new Error('Select a Linux /dev/videoX capture device.');
+        throw new Error('Select a direct capture video device.');
       }
       validVideoDev = validateVideoDevice(payload.linuxVideoDevice);
       if (payload.linuxAudioDevice) {
@@ -708,7 +1249,7 @@ export class DvdRecorderEngine extends EventEmitter {
       }
     }
 
-    // Stop standby preview if using V4L2 so recording process can open /dev/videoX cleanly
+    // Stop standby preview if using direct capture so recording process opens hardware cleanly
     if (captureEngine === 'linux-v4l2') {
       this.stopStandbyV4l2Preview();
     }
@@ -716,7 +1257,10 @@ export class DvdRecorderEngine extends EventEmitter {
     const jobId = `dvd_${Date.now()}_${randomUUID().slice(0, 6)}`;
     const tmpRoot = path.resolve(os.tmpdir());
     const jobDir = path.resolve(tmpRoot, `deckwrite_${jobId}`);
-    if (!jobDir.startsWith(tmpRoot + path.sep)) {
+    const isWin = getHostOs() === 'win32';
+    const normJob = isWin ? jobDir.toLowerCase() : jobDir;
+    const normRoot = isWin ? (tmpRoot + path.sep).toLowerCase() : tmpRoot + path.sep;
+    if (!normJob.startsWith(normRoot)) {
       throw new Error('Unsafe temp directory path.');
     }
     fs.mkdirSync(jobDir, { recursive: true });
@@ -830,7 +1374,7 @@ export class DvdRecorderEngine extends EventEmitter {
     captureEngine: CaptureEngineMode;
     validVideoDev?: string;
     validAudioDev?: string;
-    audioBackend: 'pulse' | 'alsa';
+    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
     browserMimeType?: string;
     cpuProfile: CpuProfile;
   }): Promise<void> {
@@ -938,12 +1482,18 @@ export class DvdRecorderEngine extends EventEmitter {
       this.state.authorProgressPct = 100;
       if (this.abortRequested) throw new Error('Job aborted during authoring.');
 
-      // Phase 4: Burn & Finalize Disc (growisofs -dvd-compat)
+      // Phase 4: Burn & Finalize Disc
       this.setPhase('burning');
       this.state.burnProgressPct = 0;
+      const burnerLabel =
+        getHostOs() === 'win32'
+          ? 'Windows IMAPI2 / growisofs'
+          : getHostOs() === 'darwin'
+          ? 'macOS hdiutil'
+          : 'growisofs -dvd-compat';
       this.appendLog(
         'info',
-        `Step 4/5: Burning & finalizing DVD-Video disc on ${opts.validDrive} via growisofs -dvd-compat...`
+        `Step 4/5: Burning & finalizing DVD-Video disc on ${opts.validDrive} via ${burnerLabel}...`
       );
       await this.runBurnStep(opts.validDrive, opts.volumeLabel, dvdImageDir);
       if (this.abortRequested) throw new Error('Job aborted during burn.');
@@ -1033,7 +1583,122 @@ export class DvdRecorderEngine extends EventEmitter {
     drive: string,
     formatMode: FormatMode
   ): Promise<string> {
-    // Attempt umount first in case Debian desktop automounted the RW disc
+    const hostOs = getHostOs();
+
+    if (hostOs === 'darwin') {
+      if (drive.startsWith('/dev/disk')) {
+        try {
+          await execFileAsync('diskutil', ['unmountDisk', drive], { timeout: 6000 });
+          this.appendLog('info', `Unmounted ${drive} before erasing.`);
+        } catch {
+          // ignore
+        }
+      }
+      const media = await inspectDiscMedia(drive);
+      if (/No disc inserted/i.test(media.mediaStatus)) {
+        throw new Error(`No disc inserted (${drive}). Insert a DVD-RW / DVD+RW disc.`);
+      }
+      const idx = parseDrutilDriveIndex(drive);
+      const args = idx
+        ? ['-drive', idx, 'erase', formatMode === 'full' ? 'full' : 'quick']
+        : ['erase', formatMode === 'full' ? 'full' : 'quick'];
+      this.appendLog('info', `Executing: drutil ${args.join(' ')}`);
+      return await new Promise<string>((resolve, reject) => {
+        const proc = spawn('drutil', args, { shell: false });
+        this.activeChild = proc;
+        let combined = '';
+        proc.stdout.on('data', (d: Buffer) => {
+          const t = d.toString('utf8');
+          combined += t;
+          this.appendLog('stdout', t);
+        });
+        proc.stderr.on('data', (d: Buffer) => {
+          const t = d.toString('utf8');
+          combined += t;
+          this.appendLog('stderr', t);
+        });
+        proc.on('error', (err) => reject(new Error(`drutil erase failed: ${err.message}`)));
+        proc.on('close', (code) => {
+          this.activeChild = null;
+          if (code === 0) {
+            resolve(combined);
+          } else if (/DVD\+RW/i.test(media.mediaStatus)) {
+            this.appendLog('info', 'DVD+RW random-access disc ready for direct overwrite.');
+            resolve(combined || 'DVD+RW ready');
+          } else {
+            reject(new Error(`drutil erase exited with code ${code}. Ensure a writable DVD-RW is inserted.`));
+          }
+        });
+      });
+    }
+
+    if (hostOs === 'win32') {
+      this.appendLog('info', `Executing Windows IMAPI2 erase on ${drive} (${formatMode})...`);
+      const psScript = `
+$target = ($env:DECKWRITE_DRIVE).TrimEnd('\\')
+$fullErase = ($env:DECKWRITE_FULL -eq '1')
+$dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
+$found = $false
+foreach ($id in $dm) {
+  $rec = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+  $rec.InitializeDiscRecorder($id)
+  $vols = @($rec.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
+  if ($vols -contains $target.ToUpper()) {
+    $found = $true
+    $fmt = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
+    $fmt.Recorder = $rec
+    $mediaType = [int]$fmt.CurrentPhysicalMediaType
+    # 10=DVD+RW, 19=DVD+RW DL: random-access overwriteable (no erase needed)
+    if ($mediaType -eq 10 -or $mediaType -eq 19) {
+      Write-Output "DVD+RW media ready for overwrite on $target"
+      exit 0
+    }
+    $eraser = New-Object -ComObject IMAPI2.MsftDiscFormat2Erase
+    $eraser.Recorder = $rec
+    $eraser.ClientName = 'DeckWrite'
+    $eraser.FullErase = $fullErase
+    $eraser.EraseMedia()
+    Write-Output "Formatted RW disc on $target"
+    exit 0
+  }
+}
+if (-not $found) { Write-Error "Optical drive $target not found"; exit 1 }
+`;
+      return await new Promise<string>((resolve, reject) => {
+        const proc = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+          {
+            shell: false,
+            env: {
+              ...process.env,
+              DECKWRITE_DRIVE: drive,
+              DECKWRITE_FULL: formatMode === 'full' ? '1' : '0',
+            },
+          }
+        );
+        this.activeChild = proc;
+        let combined = '';
+        proc.stdout.on('data', (d: Buffer) => {
+          const t = d.toString('utf8');
+          combined += t;
+          this.appendLog('stdout', t);
+        });
+        proc.stderr.on('data', (d: Buffer) => {
+          const t = d.toString('utf8');
+          combined += t;
+          this.appendLog('stderr', t);
+        });
+        proc.on('error', (err) => reject(new Error(`IMAPI2 format failed: ${err.message}`)));
+        proc.on('close', (code) => {
+          this.activeChild = null;
+          if (code === 0) resolve(combined);
+          else reject(new Error(`Windows disc format failed (exit ${code}). Insert a DVD-RW/DVD+RW disc.`));
+        });
+      });
+    }
+
+    // Linux: Attempt umount first in case Debian desktop automounted the RW disc
     try {
       await execFileAsync('umount', [drive], { timeout: 5000 });
       this.appendLog('info', `Unmounted ${drive} before formatting.`);
@@ -1054,10 +1719,11 @@ export class DvdRecorderEngine extends EventEmitter {
       args.push(formatMode === 'full' ? '-force=full' : '-force', drive);
     }
 
+    const formatBin = await resolveBinaryOrDefault('dvd+rw-format');
     this.appendLog('info', `Executing: dvd+rw-format ${args.join(' ')}`);
 
     return await new Promise<string>((resolve, reject) => {
-      const proc = spawn('dvd+rw-format', args, { shell: false });
+      const proc = spawn(formatBin, args, { shell: false });
       this.activeChild = proc;
       let combined = '';
 
@@ -1099,10 +1765,11 @@ export class DvdRecorderEngine extends EventEmitter {
     captureEngine: CaptureEngineMode;
     validVideoDev?: string;
     validAudioDev?: string;
-    audioBackend: 'pulse' | 'alsa';
+    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
     browserMimeType?: string;
     cpuProfile: CpuProfile;
   }): Promise<void> {
+    const hostOs = getHostOs();
     const targetPreset = opts.tvStandard === 'pal' ? 'pal-dvd' : 'ntsc-dvd';
     const args: string[] = ['-hide_banner', '-y'];
 
@@ -1116,6 +1783,28 @@ export class DvdRecorderEngine extends EventEmitter {
         args.push('-f', 'webm');
       }
       args.push('-i', 'pipe:0');
+    } else if (hostOs === 'darwin') {
+      args.push(
+        '-f',
+        'avfoundation',
+        '-framerate',
+        opts.tvStandard === 'pal' ? '25' : '29.97',
+        '-i',
+        `${opts.validVideoDev!}:${opts.validAudioDev ?? 'none'}`
+      );
+      if (!opts.validAudioDev) {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      }
+      args.push('-t', String(opts.durationSeconds));
+    } else if (hostOs === 'win32') {
+      const dshowInput = opts.validAudioDev
+        ? `video=${opts.validVideoDev!}:audio=${opts.validAudioDev}`
+        : `video=${opts.validVideoDev!}`;
+      args.push('-f', 'dshow', '-i', dshowInput);
+      if (!opts.validAudioDev) {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      }
+      args.push('-t', String(opts.durationSeconds));
     } else {
       args.push('-f', 'v4l2', '-i', opts.validVideoDev!);
       if (opts.validAudioDev) {
@@ -1162,13 +1851,15 @@ export class DvdRecorderEngine extends EventEmitter {
     }
     args.push(opts.tempMpgPath);
 
-    // In direct V4L2 mode, simultaneously output a live WebM preview stream for the browser <video> element
+    // In direct capture mode, simultaneously output a live WebM preview stream for the browser <video> element
     if (opts.captureEngine === 'linux-v4l2') {
+      const hasCombinedAudioStream =
+        (hostOs === 'darwin' || hostOs === 'win32') && Boolean(opts.validAudioDev);
       args.push(
         '-map',
         '0:v',
         '-map',
-        '1:a',
+        hasCombinedAudioStream ? '0:a' : '1:a',
         '-c:v',
         'libvpx',
         '-deadline',
@@ -1187,10 +1878,11 @@ export class DvdRecorderEngine extends EventEmitter {
       );
     }
 
+    const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
     this.appendLog('info', `Executing: ffmpeg ${args.join(' ')}`);
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('ffmpeg', args, { shell: false });
+      const proc = spawn(ffmpegBin, args, { shell: false });
       this.activeChild = proc;
       let finished = false;
 
@@ -1307,8 +1999,9 @@ export class DvdRecorderEngine extends EventEmitter {
     fallbackSeconds: number
   ): Promise<number> {
     try {
+      const ffprobeBin = await resolveBinaryOrDefault('ffprobe');
       const { stdout } = await execFileAsync(
-        'ffprobe',
+        ffprobeBin,
         [
           '-v',
           'error',
@@ -1374,10 +2067,11 @@ export class DvdRecorderEngine extends EventEmitter {
     }
     args.push(adaptedPath);
 
+    const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
     this.appendLog('info', `Executing adaptive quality pass: ffmpeg ${args.join(' ')}`);
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('ffmpeg', args, { shell: false });
+      const proc = spawn(ffmpegBin, args, { shell: false });
       this.activeChild = proc;
       proc.stderr.on('data', (d: Buffer) => {
         const line = d.toString('utf8').trim();
@@ -1431,8 +2125,9 @@ export class DvdRecorderEngine extends EventEmitter {
     fs.writeFileSync(xmlPath, xmlContent, 'utf8');
     this.appendLog('info', `Generated dvdauthor.xml with chapters: ${chapters}`);
 
+    const dvdauthorBin = await resolveBinaryOrDefault('dvdauthor');
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('dvdauthor', ['-x', xmlPath], {
+      const proc = spawn(dvdauthorBin, ['-x', xmlPath], {
         shell: false,
         env: {
           ...process.env,
@@ -1465,6 +2160,8 @@ export class DvdRecorderEngine extends EventEmitter {
             );
             return;
           }
+          // Ensure AUDIO_TS directory exists for standalone DVD player compatibility
+          fs.mkdirSync(path.join(dvdImageDir, 'AUDIO_TS'), { recursive: true });
           resolve();
         } else {
           reject(new Error(`dvdauthor exited with code ${code}.`));
@@ -1478,6 +2175,158 @@ export class DvdRecorderEngine extends EventEmitter {
     volumeLabel: string,
     dvdImageDir: string
   ): Promise<void> {
+    const hostOs = getHostOs();
+
+    if (hostOs === 'darwin') {
+      const isoPath = path.join(path.dirname(dvdImageDir), 'deckwrite_dvd.iso');
+      const isoTool =
+        (await resolveBinary('mkisofs')) || (await resolveBinary('genisoimage'));
+
+      if (isoTool) {
+        this.appendLog('info', `Mastering DVD-Video ISO via ${path.basename(isoTool)}...`);
+        await execFileAsync(
+          isoTool,
+          ['-dvd-video', '-V', volumeLabel, '-o', isoPath, dvdImageDir],
+          { timeout: 300000 }
+        );
+      } else {
+        this.appendLog('info', 'Mastering UDF 1.02 DVD image via hdiutil makehybrid...');
+        await execFileAsync(
+          'hdiutil',
+          [
+            'makehybrid',
+            '-udf',
+            '-udf-version',
+            '1.02',
+            '-default-volume-name',
+            volumeLabel,
+            '-o',
+            isoPath,
+            dvdImageDir,
+          ],
+          { timeout: 300000 }
+        );
+      }
+
+      const burnArgs = ['burn', isoPath, '-noverifyburn'];
+      this.appendLog('info', `Executing: hdiutil ${burnArgs.join(' ')}`);
+      await new Promise<void>((resolve, reject) => {
+        const proc = spawn('hdiutil', burnArgs, { shell: false });
+        this.activeChild = proc;
+        const handleOutput = (stream: 'stdout' | 'stderr', d: Buffer) => {
+          const text = d.toString('utf8');
+          const pctMatch = text.match(/(\d+(?:\.\d+)?)%/);
+          if (pctMatch) {
+            this.state.burnProgressPct = Math.min(100, Number(pctMatch[1]));
+            this.emit('state', this.getState());
+          }
+          this.appendLog(stream, text);
+        };
+        proc.stdout.on('data', (d: Buffer) => handleOutput('stdout', d));
+        proc.stderr.on('data', (d: Buffer) => handleOutput('stderr', d));
+        proc.on('error', (err) => reject(new Error(`Failed to start hdiutil burn: ${err.message}`)));
+        proc.on('close', (code) => {
+          this.activeChild = null;
+          if (code === 0) {
+            this.state.burnProgressPct = 100;
+            resolve();
+          } else {
+            reject(new Error(`hdiutil burn exited with code ${code}.`));
+          }
+        });
+      });
+      return;
+    }
+
+    if (hostOs === 'win32') {
+      const growisofsWin = await resolveBinary('growisofs');
+      if (!growisofsWin) {
+        this.appendLog(
+          'info',
+          `Burning UDF 1.02 DVD-Video image to ${drive} via Windows IMAPI2...`
+        );
+        const psBurn = `
+$target = ($env:DECKWRITE_DRIVE).TrimEnd('\\')
+$label = $env:DECKWRITE_LABEL
+$srcDir = $env:DECKWRITE_IMAGE_DIR
+$dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
+$rec = $null
+foreach ($id in $dm) {
+  $cand = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+  $cand.InitializeDiscRecorder($id)
+  $vols = @($cand.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
+  if ($vols -contains $target.ToUpper()) { $rec = $cand; break }
+}
+if ($null -eq $rec) { Write-Error "Optical drive $target not found"; exit 1 }
+
+$fmt = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
+$fmt.Recorder = $rec
+$fmt.ClientName = 'DeckWrite'
+$fmt.ForceMediaToBeClosed = $true
+$fmt.ForceOverwrite = $true
+
+$fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
+$fsi.ChooseImageDefaults($rec)
+$fsi.FileSystemsToCreate = 4 # FsiFileSystemUDF (UDF 1.02 DVD-Video)
+$fsi.UDFRevision = 0x102
+$fsi.VolumeName = $label
+$fsi.Root.AddTree($srcDir, $false)
+$res = $fsi.CreateResultImage()
+$stream = $res.ImageStream
+
+Register-ObjectEvent -InputObject $fmt -EventName Update -Action {
+  $argsObj = $Event.SourceEventArgs
+  if ($argsObj.TotalSectors -gt 0) {
+    $pct = [math]::Round(($argsObj.WrittenSectors / $argsObj.TotalSectors) * 100, 1)
+    Write-Output "$pct% done"
+  }
+} | Out-Null
+
+$fmt.Write($stream)
+Write-Output "100.0% done"
+`;
+        await new Promise<void>((resolve, reject) => {
+          const proc = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psBurn],
+            {
+              shell: false,
+              env: {
+                ...process.env,
+                DECKWRITE_DRIVE: drive,
+                DECKWRITE_LABEL: volumeLabel,
+                DECKWRITE_IMAGE_DIR: dvdImageDir,
+              },
+            }
+          );
+          this.activeChild = proc;
+          const handleOutput = (stream: 'stdout' | 'stderr', d: Buffer) => {
+            const text = d.toString('utf8');
+            const pctMatch = text.match(/(\d+(?:\.\d+)?)%\s+done/i);
+            if (pctMatch) {
+              this.state.burnProgressPct = Math.min(100, Number(pctMatch[1]));
+              this.emit('state', this.getState());
+            }
+            this.appendLog(stream, text);
+          };
+          proc.stdout.on('data', (d: Buffer) => handleOutput('stdout', d));
+          proc.stderr.on('data', (d: Buffer) => handleOutput('stderr', d));
+          proc.on('error', (err) => reject(new Error(`IMAPI2 burn failed: ${err.message}`)));
+          proc.on('close', (code) => {
+            this.activeChild = null;
+            if (code === 0) {
+              this.state.burnProgressPct = 100;
+              resolve();
+            } else {
+              reject(new Error(`Windows IMAPI2 burn exited with code ${code}.`));
+            }
+          });
+        });
+        return;
+      }
+    }
+
+    const growisofsBin = await resolveBinaryOrDefault('growisofs');
     const args = [
       '-dvd-compat',
       '-Z',
@@ -1490,7 +2339,7 @@ export class DvdRecorderEngine extends EventEmitter {
     this.appendLog('info', `Executing: growisofs ${args.join(' ')}`);
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('growisofs', args, { shell: false });
+      const proc = spawn(growisofsBin, args, { shell: false });
       this.activeChild = proc;
 
       const handleOutput = (stream: 'stdout' | 'stderr', d: Buffer) => {
@@ -1523,7 +2372,10 @@ export class DvdRecorderEngine extends EventEmitter {
   private async cleanupTempDir(jobDir: string, mpgPath: string): Promise<void> {
     const tmpRoot = path.resolve(os.tmpdir());
     const resolved = path.resolve(jobDir);
-    if (!resolved.startsWith(tmpRoot + path.sep)) {
+    const isWin = getHostOs() === 'win32';
+    const normRes = isWin ? resolved.toLowerCase() : resolved;
+    const normRoot = isWin ? (tmpRoot + path.sep).toLowerCase() : tmpRoot + path.sep;
+    if (!normRes.startsWith(normRoot)) {
       throw new Error('Refusing to remove directory outside system temp directory.');
     }
     if (fs.existsSync(mpgPath)) {

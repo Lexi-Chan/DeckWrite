@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   DvdRecorderEngine,
+  getHostOs,
   getSystemCapabilities,
   inspectDiscMedia,
   validateAudioDeviceId,
@@ -96,10 +97,19 @@ async function startServer() {
     }
   });
 
+  const defaultOpticalDrive = (): string => {
+    const hostOs = getHostOs();
+    if (hostOs === 'win32') return 'D:';
+    if (hostOs === 'darwin') return 'drutil:1';
+    return '/dev/sr0';
+  };
+
   app.get('/api/disc/info', async (req, res) => {
     try {
       const rawDevice =
-        typeof req.query.device === 'string' ? req.query.device : '/dev/sr0';
+        typeof req.query.device === 'string'
+          ? req.query.device
+          : defaultOpticalDrive();
       const device = validateOpticalDevice(rawDevice);
       const info = await inspectDiscMedia(device);
       res.json({ device, ...info });
@@ -112,7 +122,9 @@ async function startServer() {
 
   app.post('/api/disc/format', async (req, res) => {
     try {
-      const drive = validateOpticalDevice(String(req.body?.drive || '/dev/sr0'));
+      const drive = validateOpticalDevice(
+        String(req.body?.drive || defaultOpticalDrive())
+      );
       const formatMode: FormatMode =
         req.body?.formatMode === 'full' ? 'full' : 'quick';
       const result = await engine.formatDiscOnly(drive, formatMode);
@@ -126,7 +138,9 @@ async function startServer() {
 
   app.post('/api/disc/eject', async (req, res) => {
     try {
-      const drive = validateOpticalDevice(String(req.body?.drive || '/dev/sr0'));
+      const drive = validateOpticalDevice(
+        String(req.body?.drive || defaultOpticalDrive())
+      );
       await engine.ejectDisc(drive);
       res.json({ success: true });
     } catch (err) {
@@ -151,10 +165,16 @@ async function startServer() {
         res.status(400).json({ error: 'Missing request payload.' });
         return;
       }
+      const parsedAudioBackend =
+        body.linuxAudioBackend === 'alsa' ||
+        body.linuxAudioBackend === 'avfoundation' ||
+        body.linuxAudioBackend === 'dshow'
+          ? body.linuxAudioBackend
+          : 'pulse';
       const state = await engine.startJob({
         captureEngine:
           body.captureEngine === 'linux-v4l2' ? 'linux-v4l2' : 'browser-stream',
-        drive: String(body.drive || '/dev/sr0'),
+        drive: String(body.drive || defaultOpticalDrive()),
         volumeLabel: String(body.volumeLabel || 'DECKWRITE_DVD'),
         tvStandard: body.tvStandard === 'pal' ? 'pal' : 'ntsc',
         aspectRatio: body.aspectRatio === '4:3' ? '4:3' : '16:9',
@@ -172,8 +192,7 @@ async function startServer() {
         linuxAudioDevice: body.linuxAudioDevice
           ? String(body.linuxAudioDevice)
           : undefined,
-        linuxAudioBackend:
-          body.linuxAudioBackend === 'alsa' ? 'alsa' : 'pulse',
+        linuxAudioBackend: parsedAudioBackend,
         browserMimeType: body.browserMimeType
           ? String(body.browserMimeType)
           : undefined,
@@ -198,7 +217,7 @@ async function startServer() {
     res.json({ success: true, state: engine.getState() });
   });
 
-  // Direct V4L2 + Pulse/ALSA live preview stream endpoints
+  // Direct Capture (V4L2 / AVFoundation / DirectShow) live preview stream endpoints
   app.post('/api/preview/v4l2/start', async (req, res) => {
     try {
       const videoDevice = validateVideoDevice(
@@ -207,7 +226,13 @@ async function startServer() {
       const audioDevice = req.body?.audioDevice
         ? validateAudioDeviceId(String(req.body.audioDevice))
         : undefined;
-      const audioBackend = req.body?.audioBackend === 'alsa' ? 'alsa' : 'pulse';
+      const rawBackend = req.body?.audioBackend;
+      const audioBackend =
+        rawBackend === 'alsa' ||
+        rawBackend === 'avfoundation' ||
+        rawBackend === 'dshow'
+          ? rawBackend
+          : 'pulse';
       await engine.startStandbyV4l2Preview(
         videoDevice,
         audioDevice,
@@ -216,7 +241,7 @@ async function startServer() {
       res.json({ success: true });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to start V4L2 preview.',
+        error: err instanceof Error ? err.message : 'Failed to start direct preview.',
       });
     }
   });
@@ -244,31 +269,45 @@ async function startServer() {
     });
   });
 
-  // Debian .deb package & Universal OS kit download endpoints
+  // Distributable package & OS kit download endpoints
+  const resolveDistArtifact = (fileName: string): string => {
+    const p1 = path.resolve(currentDir, 'dist-deb', fileName);
+    if (fs.existsSync(p1)) return p1;
+    return path.resolve(process.cwd(), 'dist-deb', fileName);
+  };
+
+  const inspectFileInfo = (fileName: string) => {
+    const filePath = resolveDistArtifact(fileName);
+    if (!fs.existsSync(filePath)) {
+      return {
+        available: false,
+        filename: fileName,
+        sizeBytes: 0,
+        sha256: null as string | null,
+        filePath,
+      };
+    }
+    const buf = fs.readFileSync(filePath);
+    const sha256 = createHash('sha256').update(buf).digest('hex');
+    return {
+      available: true,
+      filename: fileName,
+      sizeBytes: buf.length,
+      sha256,
+      filePath,
+    };
+  };
+
   const debFileName = 'deckwrite_1.1.0_all.deb';
-  const debFilePath = path.resolve(currentDir, 'dist-deb', debFileName);
   const kitFileName = 'deckwrite-os-kit-1.1.0.tar.gz';
-  const kitFilePath = path.resolve(currentDir, 'dist-deb', kitFileName);
+  const winFileName = 'deckwrite-1.1.0-windows-x64.zip';
+  const macDmgFileName = 'deckwrite-1.1.0-macos-universal.dmg';
+  const macTarFileName = 'deckwrite-1.1.0-macos-universal.tar.gz';
 
   app.get('/api/package/deb/info', (_req, res) => {
     try {
-      if (!fs.existsSync(debFilePath)) {
-        res.json({
-          available: false,
-          filename: debFileName,
-          sizeBytes: 0,
-          sha256: null,
-        });
-        return;
-      }
-      const buf = fs.readFileSync(debFilePath);
-      const sha256 = createHash('sha256').update(buf).digest('hex');
-      res.json({
-        available: true,
-        filename: debFileName,
-        sizeBytes: buf.length,
-        sha256,
-      });
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(debFileName);
+      res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to inspect .deb file.',
@@ -277,6 +316,7 @@ async function startServer() {
   });
 
   app.get('/api/package/deb', (_req, res) => {
+    const debFilePath = resolveDistArtifact(debFileName);
     if (!fs.existsSync(debFilePath)) {
       res.status(404).json({ error: '.deb package has not been built yet.' });
       return;
@@ -289,25 +329,76 @@ async function startServer() {
     res.sendFile(debFilePath);
   });
 
+  app.get('/api/package/windows/info', (_req, res) => {
+    try {
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(winFileName);
+      res.json({ available, filename, sizeBytes, sha256 });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to inspect Windows package.',
+      });
+    }
+  });
+
+  app.get('/api/package/windows', (_req, res) => {
+    const winFilePath = resolveDistArtifact(winFileName);
+    if (!fs.existsSync(winFilePath)) {
+      res.status(404).json({ error: 'Windows package has not been built yet.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${winFileName}"`
+    );
+    res.sendFile(winFilePath);
+  });
+
+  app.get('/api/package/macos/info', (_req, res) => {
+    try {
+      const dmg = inspectFileInfo(macDmgFileName);
+      const chosen = dmg.available ? dmg : inspectFileInfo(macTarFileName);
+      res.json({
+        available: chosen.available,
+        filename: chosen.filename,
+        sizeBytes: chosen.sizeBytes,
+        sha256: chosen.sha256,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to inspect macOS package.',
+      });
+    }
+  });
+
+  app.get('/api/package/macos', (_req, res) => {
+    const dmgPath = resolveDistArtifact(macDmgFileName);
+    const tarPath = resolveDistArtifact(macTarFileName);
+    if (fs.existsSync(dmgPath)) {
+      res.setHeader('Content-Type', 'application/x-apple-diskimage');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${macDmgFileName}"`
+      );
+      res.sendFile(dmgPath);
+      return;
+    }
+    if (fs.existsSync(tarPath)) {
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${macTarFileName}"`
+      );
+      res.sendFile(tarPath);
+      return;
+    }
+    res.status(404).json({ error: 'macOS package has not been built yet.' });
+  });
+
   app.get('/api/os/kit/info', (_req, res) => {
     try {
-      if (!fs.existsSync(kitFilePath)) {
-        res.json({
-          available: false,
-          filename: kitFileName,
-          sizeBytes: 0,
-          sha256: null,
-        });
-        return;
-      }
-      const buf = fs.readFileSync(kitFilePath);
-      const sha256 = createHash('sha256').update(buf).digest('hex');
-      res.json({
-        available: true,
-        filename: kitFileName,
-        sizeBytes: buf.length,
-        sha256,
-      });
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(kitFileName);
+      res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to inspect OS kit.',
@@ -316,6 +407,7 @@ async function startServer() {
   });
 
   app.get('/api/os/kit', (_req, res) => {
+    const kitFilePath = resolveDistArtifact(kitFileName);
     if (!fs.existsSync(kitFilePath)) {
       res.status(404).json({ error: 'OS builder kit has not been built yet.' });
       return;

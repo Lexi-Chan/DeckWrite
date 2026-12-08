@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build .deb & Publish Release
+    name: Build Debian .deb & OS Kit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,15 +56,106 @@ jobs:
             dist-deb/deckwrite_*_all.deb
             dist-deb/deckwrite-os-kit-*.tar.gz
 
-      - name: Publish .deb to GitHub Releases
-        if: github.event_name != 'pull_request'
+  build-windows:
+    name: Build Windows x64 Portable Package
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build Windows ZIP (with portable node.exe)
+        shell: bash
+        run: npm run build && node scripts/build-crossplatform.mjs --windows --bundle-node
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: deckwrite-windows
+          path: dist-deb/deckwrite-*-windows-x64.zip
+
+  build-macos:
+    name: Build macOS Universal App & DMG
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build macOS .app tarball & .dmg disk image
+        run: npm run build && node scripts/build-crossplatform.mjs --macos --dmg
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: deckwrite-macos
+          path: |
+            dist-deb/deckwrite-*-macos-universal.tar.gz
+            dist-deb/deckwrite-*-macos-universal.dmg
+
+  publish-release:
+    name: Publish Cross-Platform GitHub Release
+    needs: [build, build-windows, build-macos]
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Debian artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-deb-and-kit
+          path: release-assets
+
+      - name: Download Windows artifacts
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-windows
+          path: release-assets
+
+      - name: Download macOS artifacts
+        if: needs.build-macos.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-macos
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Publish artifacts to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
-          files: |
-            dist-deb/deckwrite_*_all.deb
-            dist-deb/deckwrite-os-kit-*.tar.gz
+          files: release-assets/*
           generate_release_notes: true
 
   build-os-images:
@@ -138,11 +229,11 @@ jobs:
 
   attach-os-images:
     name: Attach OS Images to Release
-    needs: [build, build-os-images]
+    needs: [publish-release, build-os-images]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
-      needs.build.result == 'success' &&
+      needs.publish-release.result == 'success' &&
       (needs.build-os-images.result == 'success' || needs.build-os-images.result == 'failure')
     runs-on: ubuntu-latest
     steps:
@@ -168,4 +259,3 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
           files: release-images/*.xz
-

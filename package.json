@@ -8,6 +8,9 @@
     "start": "node server.ts",
     "build": "vite build",
     "build:deb": "vite build && node scripts/build-deb.mjs",
+    "build:windows": "vite build && node scripts/build-crossplatform.mjs --windows",
+    "build:macos": "vite build && node scripts/build-crossplatform.mjs --macos",
+    "build:crossplatform": "vite build && node scripts/build-crossplatform.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

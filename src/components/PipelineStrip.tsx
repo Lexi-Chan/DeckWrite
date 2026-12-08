@@ -6,6 +6,7 @@ import type { ActiveJobState, JobPhase } from '../types/recorder';
 interface PipelineStripProps {
   job: ActiveJobState;
   selectedDrive?: string;
+  hostOs?: 'linux' | 'darwin' | 'win32' | 'other';
 }
 
 interface StageDef {
@@ -63,6 +64,7 @@ const ORDER: Record<JobPhase, number> = {
 export const PipelineStrip: React.FC<PipelineStripProps> = ({
   job,
   selectedDrive,
+  hostOs = 'linux',
 }) => {
   const currentIdx = ORDER[job.phase];
   const isSelectedPreFormatted = Boolean(
@@ -176,6 +178,18 @@ export const PipelineStrip: React.FC<PipelineStripProps> = ({
               <div className="text-[11px] font-mono text-slate-400 truncate">
                 {stage.id === 'recording'
                   ? `ffmpeg ${formatVideoKbps(job.videoBitrateKbps)}k/${job.audioBitrateKbps}k`
+                  : stage.id === 'formatting'
+                  ? hostOs === 'win32'
+                    ? 'IMAPI2 erase'
+                    : hostOs === 'darwin'
+                    ? 'drutil erase'
+                    : stage.command
+                  : stage.id === 'burning'
+                  ? hostOs === 'win32'
+                    ? 'IMAPI2 UDF burn'
+                    : hostOs === 'darwin'
+                    ? 'hdiutil burn'
+                    : stage.command
                   : stage.command}
               </div>
               <div

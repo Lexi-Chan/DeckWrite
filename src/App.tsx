@@ -194,6 +194,15 @@ export function App() {
               ? prev
               : data.opticalDrives[0].device
           );
+        } else {
+          setDrive((prev) => {
+            if (prev !== '/dev/sr0' && prev !== 'D:' && prev !== 'drutil:1') {
+              return prev;
+            }
+            if (data.hostOs === 'win32') return 'D:';
+            if (data.hostOs === 'darwin') return 'drutil:1';
+            return '/dev/sr0';
+          });
         }
         if (data.linuxVideoDevices.length > 0) {
           setSelectedLinuxVideo((prev) =>
@@ -201,6 +210,8 @@ export function App() {
               ? prev
               : data.linuxVideoDevices[0].device
           );
+        } else if (data.hostOs === 'darwin') {
+          setSelectedLinuxVideo((prev) => (prev === '/dev/video0' ? '0' : prev));
         }
         if (data.linuxAudioDevices.length > 0 && !selectedLinuxAudio) {
           const first = data.linuxAudioDevices[0];
@@ -290,7 +301,7 @@ export function App() {
       setPreviewError(null);
       if (!navigator.mediaDevices?.getUserMedia) {
         setPreviewError(
-          'Browser MediaDevices API unavailable. Ensure HTTPS or localhost in Debian Chromium/Firefox.'
+          'Browser MediaDevices API unavailable. Ensure HTTPS or localhost in your browser.'
         );
         return null;
       }
@@ -355,7 +366,16 @@ export function App() {
     ]
   );
 
-  // Start Direct Linux V4L2 Preview
+  // Start Direct Capture (V4L2 / AVFoundation / DirectShow) Preview
+  const parseDirectAudioBackend = (
+    raw: string
+  ): 'pulse' | 'alsa' | 'avfoundation' | 'dshow' => {
+    if (raw === 'alsa' || raw === 'avfoundation' || raw === 'dshow') {
+      return raw;
+    }
+    return 'pulse';
+  };
+
   const startV4l2Preview = useCallback(async () => {
     setPreviewError(null);
     v4l2PreviewWantedRef.current = true;
@@ -369,18 +389,18 @@ export function App() {
         body: JSON.stringify({
           videoDevice: selectedLinuxVideo,
           audioDevice: audioId || undefined,
-          audioBackend: backend === 'alsa' ? 'alsa' : 'pulse',
+          audioBackend: parseDirectAudioBackend(backend),
         }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to open V4L2 preview.');
+        throw new Error(body.error || 'Failed to open direct capture preview.');
       }
       setV4l2StreamUrl(`/api/preview/v4l2-stream?t=${Date.now()}`);
       setPreviewActive(true);
     } catch (err) {
       setPreviewError(
-        err instanceof Error ? err.message : 'V4L2 preview failed.'
+        err instanceof Error ? err.message : 'Direct capture preview failed.'
       );
       setPreviewActive(false);
     }
@@ -515,7 +535,7 @@ export function App() {
             captureEngine === 'linux-v4l2' ? selectedLinuxVideo : undefined,
           linuxAudioDevice:
             captureEngine === 'linux-v4l2' && audioId ? audioId : undefined,
-          linuxAudioBackend: backend === 'alsa' ? 'alsa' : 'pulse',
+          linuxAudioBackend: parseDirectAudioBackend(backend),
           browserMimeType:
             captureEngine === 'browser-stream'
               ? pickSupportedRecorderMime()
@@ -613,6 +633,46 @@ export function App() {
       ? browserAudioDevices.find((d) => d.deviceId === selectedBrowserAudioId)
           ?.label || 'Audio Capture Input'
       : selectedLinuxAudio.split('|')[1] || 'No Audio';
+
+  const hostOs = capabilities?.hostOs ?? 'linux';
+  const osDisplayName =
+    hostOs === 'win32'
+      ? 'Windows'
+      : hostOs === 'darwin'
+      ? 'macOS'
+      : 'Debian 13';
+  const directEngineLabel =
+    hostOs === 'win32'
+      ? 'DirectShow'
+      : hostOs === 'darwin'
+      ? 'AVFoundation'
+      : 'V4L2 Direct';
+  const directVideoLabel =
+    hostOs === 'win32'
+      ? 'Windows DirectShow Video Device'
+      : hostOs === 'darwin'
+      ? 'macOS AVFoundation Video Index'
+      : 'Linux V4L2 Video Node';
+  const directAudioLabel =
+    hostOs === 'win32'
+      ? 'Windows DirectShow Audio Input'
+      : hostOs === 'darwin'
+      ? 'macOS AVFoundation Audio Input'
+      : 'Linux Audio Capture Source (Pulse / ALSA)';
+  const defaultDriveFallback =
+    hostOs === 'win32' ? 'D:' : hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0';
+  const formatToolLabel =
+    hostOs === 'win32'
+      ? 'Windows IMAPI2'
+      : hostOs === 'darwin'
+      ? 'drutil erase'
+      : 'dvd+rw-format';
+  const burnToolLabel =
+    hostOs === 'win32'
+      ? 'IMAPI2 UDF Burn'
+      : hostOs === 'darwin'
+      ? 'hdiutil burn'
+      : 'growisofs -dvd-compat';
 
   return (
     <div className="min-h-screen bg-[#0b0d10] text-[#e6e9ef] flex flex-col">
@@ -713,7 +773,7 @@ export function App() {
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <div className="text-sm font-medium text-amber-200">
-                  Debian 13 DVD toolchain packages missing on this host
+                  {osDisplayName} DVD toolchain packages missing on this host
                 </div>
                 <div className="text-xs font-mono text-amber-300/80 mt-0.5">
                   {capabilities.aptInstallCommand}
@@ -777,7 +837,11 @@ export function App() {
                 selectedAudioLabel={selectedAudioLabel}
               />
 
-              <PipelineStrip job={jobState} selectedDrive={drive} />
+              <PipelineStrip
+                job={jobState}
+                selectedDrive={drive}
+                hostOs={hostOs}
+              />
             </div>
 
             {/* Right Control Deck */}
@@ -811,7 +875,7 @@ export function App() {
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      V4L2 Direct
+                      {directEngineLabel}
                     </button>
                   </div>
                 </div>
@@ -893,7 +957,7 @@ export function App() {
                         htmlFor="linux-video-select"
                         className="block text-xs font-medium text-slate-300 mb-1.5"
                       >
-                        Linux V4L2 Video Node
+                        {directVideoLabel}
                       </label>
                       <select
                         id="linux-video-select"
@@ -903,7 +967,15 @@ export function App() {
                         className="w-full bg-[#0b0d10] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/40"
                       >
                         {(capabilities?.linuxVideoDevices.length || 0) === 0 ? (
-                          <option value="/dev/video0">/dev/video0</option>
+                          <option
+                            value={hostOs === 'darwin' ? '0' : '/dev/video0'}
+                          >
+                            {hostOs === 'win32'
+                              ? 'No DirectShow video devices found'
+                              : hostOs === 'darwin'
+                              ? '0 (Default Camera / Capture)'
+                              : '/dev/video0'}
+                          </option>
                         ) : (
                           capabilities!.linuxVideoDevices.map((v) => (
                             <option key={v.device} value={v.device}>
@@ -919,7 +991,7 @@ export function App() {
                         htmlFor="linux-audio-select"
                         className="block text-xs font-medium text-slate-300 mb-1.5"
                       >
-                        Linux Audio Capture Source (Pulse / ALSA)
+                        {directAudioLabel}
                       </label>
                       <select
                         id="linux-audio-select"
@@ -959,7 +1031,9 @@ export function App() {
                         className="flex-1 bg-[#0b0d10] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/40"
                       >
                         {(capabilities?.opticalDrives.length || 0) === 0 ? (
-                          <option value="/dev/sr0">/dev/sr0 (Default)</option>
+                          <option value={defaultDriveFallback}>
+                            {defaultDriveFallback} (Default)
+                          </option>
                         ) : (
                           capabilities!.opticalDrives.map((d) => (
                             <option key={d.device} value={d.device}>
@@ -1388,11 +1462,11 @@ export function App() {
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   {isDrivePreFormatted ? (
                     <>
-                      Pre-format detected on <span className="font-mono text-emerald-300">{drive}</span> — skips <span className="font-mono text-slate-300">dvd+rw-format</span> and jumps straight to recording (min <span className="font-mono text-slate-300">0500k</span> / <span className="font-mono text-slate-300">64k</span>), <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">growisofs -dvd-compat</span>, and temp cleanup.
+                      Pre-format detected on <span className="font-mono text-emerald-300">{drive}</span> — skips <span className="font-mono text-slate-300">{formatToolLabel}</span> and jumps straight to recording (min <span className="font-mono text-slate-300">0500k</span> / <span className="font-mono text-slate-300">64k</span>), <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">{burnToolLabel}</span>, and temp cleanup.
                     </>
                   ) : (
                     <>
-                      Automatically runs <span className="font-mono text-slate-300">dvd+rw-format</span> beforehand, adapts quality to 2.35 GB when under target (min <span className="font-mono text-slate-300">0500k</span> video / <span className="font-mono text-slate-300">64k</span> audio), executes <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">growisofs -dvd-compat</span>, and deletes the temporary MPG after burning while keeping live preview active.
+                      Automatically runs <span className="font-mono text-slate-300">{formatToolLabel}</span> beforehand, adapts quality to 2.35 GB when under target (min <span className="font-mono text-slate-300">0500k</span> video / <span className="font-mono text-slate-300">64k</span> audio), executes <span className="font-mono text-slate-300">dvdauthor</span> + <span className="font-mono text-slate-300">{burnToolLabel}</span>, and deletes the temporary MPG after burning while keeping live preview active.
                     </>
                   )}
                 </p>
