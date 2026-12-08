@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import * as esbuild from 'esbuild';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,14 +13,15 @@ const distFrontend = path.join(rootDir, 'dist');
 const outDir = path.join(rootDir, 'dist-deb');
 
 const args = new Set(process.argv.slice(2));
-const buildWindowsOnly = args.has('--windows') && !args.has('--macos');
-const buildMacosOnly = args.has('--macos') && !args.has('--windows');
-const doWindows = buildWindowsOnly || !buildMacosOnly;
-const doMacos = buildMacosOnly || !buildWindowsOnly;
+const hasFilter =
+  args.has('--windows') || args.has('--macos') || args.has('--mobile');
+const doWindows = !hasFilter || args.has('--windows');
+const doMacos = !hasFilter || args.has('--macos');
+const doMobile = !hasFilter || args.has('--mobile');
 const bundleNode = args.has('--bundle-node');
 const buildDmg = args.has('--dmg');
 
-if (!fs.existsSync(path.join(distFrontend, 'index.html'))) {
+if ((doWindows || doMacos) && !fs.existsSync(path.join(distFrontend, 'index.html'))) {
   console.error('Frontend dist/ not found. Run "npm run build" first.');
   process.exit(1);
 }
@@ -61,9 +61,12 @@ function toDosTimeDate(date) {
   return { dosTime, dosDate };
 }
 
+const IGNORED_DIRS = new Set(['.gradle', 'build', 'DerivedData', 'xcuserdata', '.git', 'node_modules']);
+
 function collectFilesRecursively(baseDir, relPrefix = '') {
   const entries = [];
   for (const item of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(item.name)) continue;
     const fullPath = path.join(baseDir, item.name);
     const zipRel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
     if (item.isDirectory()) {
@@ -154,16 +157,19 @@ fs.rmSync(tempBuildDir, { recursive: true, force: true });
 fs.mkdirSync(tempBuildDir, { recursive: true });
 
 const sharedServerCjs = path.join(tempBuildDir, 'server.cjs');
-console.log('Bundling cross-platform standalone server.cjs...');
-await esbuild.build({
-  entryPoints: [path.join(rootDir, 'server.ts')],
-  bundle: true,
-  platform: 'node',
-  target: 'node20',
-  format: 'cjs',
-  external: ['vite'],
-  outfile: sharedServerCjs,
-});
+if (doWindows || doMacos) {
+  const esbuild = await import('esbuild');
+  console.log('Bundling cross-platform standalone server.cjs...');
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'server.ts')],
+    bundle: true,
+    platform: 'node',
+    target: 'node20',
+    format: 'cjs',
+    external: ['vite'],
+    outfile: sharedServerCjs,
+  });
+}
 
 // 2. Build Windows Package (.zip)
 if (doWindows) {
@@ -622,22 +628,71 @@ CAPTURE OPTIONS ON macOS
   if (buildDmg && process.platform === 'darwin') {
     const outMacDmg = path.join(outDir, `${macFolderName}.dmg`);
     fs.rmSync(outMacDmg, { force: true });
-    execFileSync(
-      'hdiutil',
-      [
-        'create',
-        '-volname',
-        `DeckWrite ${pkgVersion}`,
-        '-srcfolder',
-        macStage,
-        '-ov',
-        '-format',
-        'UDZO',
-        outMacDmg,
-      ],
-      { stdio: 'inherit' }
+    try {
+      execFileSync(
+        'hdiutil',
+        [
+          'create',
+          '-volname',
+          `DeckWrite ${pkgVersion}`,
+          '-srcfolder',
+          macStage,
+          '-fs',
+          'HFS+',
+          '-ov',
+          '-format',
+          'UDZO',
+          outMacDmg,
+        ],
+        { stdio: 'inherit', timeout: 90_000 }
+      );
+      console.log(`Built ${outMacDmg} (${fs.statSync(outMacDmg).size} bytes)`);
+    } catch (err) {
+      fs.rmSync(outMacDmg, { force: true });
+      console.warn(
+        `Warning: hdiutil DMG creation failed or timed out (${
+          err instanceof Error ? err.message : String(err)
+        }); .tar.gz bundle is still ready.`
+      );
+    }
+  }
+}
+
+// 4. Package DeckWrite Remote Mobile Projects (Android 4.4–16 + iOS 8–27)
+if (doMobile) {
+  const androidDir = path.join(rootDir, 'mobile', 'android');
+  if (fs.existsSync(androidDir)) {
+    const outAndroidZip = path.join(
+      outDir,
+      `deckwrite-remote-${pkgVersion}-android-source.zip`
     );
-    console.log(`Built ${outMacDmg} (${fs.statSync(outMacDmg).size} bytes)`);
+    writeZipArchive(androidDir, outAndroidZip, 'deckwrite-remote-android');
+    console.log(`Built ${outAndroidZip} (${fs.statSync(outAndroidZip).size} bytes)`);
+
+    const builtApk = path.join(
+      androidDir,
+      'app',
+      'build',
+      'outputs',
+      'apk',
+      'debug',
+      'app-debug.apk'
+    );
+    if (fs.existsSync(builtApk)) {
+      const outApk = path.join(outDir, `deckwrite-remote-${pkgVersion}-android.apk`);
+      fs.copyFileSync(builtApk, outApk);
+      console.log(`Copied ${outApk} (${fs.statSync(outApk).size} bytes)`);
+    }
+  }
+
+  const iosDir = path.join(rootDir, 'mobile', 'ios');
+  if (fs.existsSync(iosDir)) {
+    const outIosZip = path.join(
+      outDir,
+      `deckwrite-remote-${pkgVersion}-ios-source.zip`
+    );
+    writeZipArchive(iosDir, outIosZip, 'deckwrite-remote-ios');
+    console.log(`Built ${outIosZip} (${fs.statSync(outIosZip).size} bytes)`);
   }
 }
 

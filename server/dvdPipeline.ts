@@ -19,6 +19,7 @@ import type {
   LinuxVideoDevice,
   OpticalDriveInfo,
   QualityMode,
+  ScheduledRecording,
   StartJobPayload,
   SystemCapabilities,
   TvStandard,
@@ -912,12 +913,32 @@ export class DvdRecorderEngine extends EventEmitter {
   private v4l2StreamClients = new Set<(chunk: Buffer) => void>();
   private previewProcess: ChildProcess | null = null;
   private preFormattedDrives = new Set<string>();
+  private schedules: ScheduledRecording[] = [];
+  private schedulesFilePath: string;
+  private scheduleTimer: NodeJS.Timeout | null = null;
+  private mjpegListeners = new Set<(jpeg: Buffer) => void>();
+  private latestPreviewJpeg: Buffer | null = null;
+  private lastRemoteFrameAt = 0;
+  private lastRemoteViewerActivity = 0;
+  private remoteSnapshotBusy = false;
+  private remoteSamplerTimer: NodeJS.Timeout | null = null;
 
   constructor() {
     super();
     this.historyFilePath = this.resolveHistoryPath();
+    this.schedulesFilePath = path.join(
+      path.dirname(this.historyFilePath),
+      'schedules.json'
+    );
     this.history = this.loadHistory();
+    this.schedules = this.loadSchedules();
     this.state = this.createIdleState();
+    this.scheduleTimer = setInterval(() => {
+      void this.tickScheduledJobs();
+    }, 2000);
+    this.remoteSamplerTimer = setInterval(() => {
+      void this.maybeSampleActiveRecordingFrame();
+    }, 650);
   }
 
   private resolveHistoryPath(): string {
@@ -1066,6 +1087,238 @@ export class DvdRecorderEngine extends EventEmitter {
     return () => {
       this.v4l2StreamClients.delete(listener);
     };
+  }
+
+  private loadSchedules(): ScheduledRecording[] {
+    try {
+      if (fs.existsSync(this.schedulesFilePath)) {
+        const parsed = JSON.parse(
+          fs.readFileSync(this.schedulesFilePath, 'utf8')
+        );
+        return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  private saveSchedules(): void {
+    try {
+      fs.writeFileSync(
+        this.schedulesFilePath,
+        JSON.stringify(this.schedules.slice(0, 40), null, 2),
+        'utf8'
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  public getScheduledRecordings(): ScheduledRecording[] {
+    return [...this.schedules];
+  }
+
+  public scheduleRecording(opts: {
+    scheduledAt?: string;
+    delayMinutes?: number;
+    payload: StartJobPayload;
+  }): ScheduledRecording {
+    const validDrive = validateOpticalDevice(opts.payload.drive);
+    const delayMs =
+      typeof opts.delayMinutes === 'number' && Number.isFinite(opts.delayMinutes)
+        ? Math.max(0, opts.delayMinutes) * 60_000
+        : 0;
+    const parsedTime = opts.scheduledAt
+      ? Date.parse(opts.scheduledAt)
+      : Date.now() + delayMs;
+    const targetMs = Number.isFinite(parsedTime)
+      ? Math.max(Date.now(), parsedTime)
+      : Date.now() + delayMs;
+
+    const record: ScheduledRecording = {
+      id: `sched_${Date.now()}_${randomUUID().slice(0, 6)}`,
+      scheduledAt: new Date(targetMs).toISOString(),
+      status: 'pending',
+      errorMessage: null,
+      payload: {
+        ...opts.payload,
+        drive: validDrive,
+        volumeLabel: sanitizeVolumeLabel(opts.payload.volumeLabel || 'DECKWRITE_DVD'),
+        durationSeconds: Math.max(
+          10,
+          Math.min(36000, Math.floor(Number(opts.payload.durationSeconds) || 7200))
+        ),
+      },
+    };
+    this.schedules.unshift(record);
+    this.schedules = this.schedules.slice(0, 40);
+    this.saveSchedules();
+    this.emit('schedules', this.getScheduledRecordings());
+    return record;
+  }
+
+  public cancelScheduledRecording(id: string): boolean {
+    const item = this.schedules.find((s) => s.id === id);
+    if (!item || item.status !== 'pending') return false;
+    item.status = 'cancelled';
+    this.saveSchedules();
+    this.emit('schedules', this.getScheduledRecordings());
+    return true;
+  }
+
+  private async tickScheduledJobs(): Promise<void> {
+    if (this.isBusy()) return;
+    const now = Date.now();
+    const due = this.schedules
+      .filter((s) => s.status === 'pending' && Date.parse(s.scheduledAt) <= now)
+      .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0];
+    if (!due) return;
+
+    due.status = 'started';
+    this.saveSchedules();
+    this.emit('schedules', this.getScheduledRecordings());
+
+    try {
+      await this.startJob(due.payload);
+    } catch (err) {
+      due.status = 'failed';
+      due.errorMessage =
+        err instanceof Error ? err.message : 'Scheduled job failed to start.';
+      this.saveSchedules();
+      this.emit('schedules', this.getScheduledRecordings());
+    }
+  }
+
+  public pushRemotePreviewFrame(jpeg: Buffer): void {
+    if (!jpeg || jpeg.length < 16 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) {
+      return;
+    }
+    this.latestPreviewJpeg = jpeg;
+    this.lastRemoteFrameAt = Date.now();
+    for (const listener of this.mjpegListeners) {
+      try {
+        listener(jpeg);
+      } catch {
+        // ignore closed listener
+      }
+    }
+  }
+
+  public addMjpegListener(listener: (jpeg: Buffer) => void): () => void {
+    this.mjpegListeners.add(listener);
+    this.lastRemoteViewerActivity = Date.now();
+    this.emit('remote-viewer-change', this.isRemotePreviewRequested());
+    return () => {
+      this.mjpegListeners.delete(listener);
+      this.emit('remote-viewer-change', this.isRemotePreviewRequested());
+    };
+  }
+
+  public notifyRemoteSnapshotPoll(): void {
+    const prev = this.isRemotePreviewRequested();
+    this.lastRemoteViewerActivity = Date.now();
+    if (!prev) {
+      this.emit('remote-viewer-change', true);
+    }
+  }
+
+  public isRemotePreviewRequested(): boolean {
+    return (
+      this.mjpegListeners.size > 0 ||
+      Date.now() - this.lastRemoteViewerActivity < 6000
+    );
+  }
+
+  public getRemoteViewerCount(): number {
+    return this.mjpegListeners.size;
+  }
+
+  public getLatestPreviewJpeg(): Buffer {
+    this.notifyRemoteSnapshotPoll();
+    if (this.latestPreviewJpeg && Date.now() - this.lastRemoteFrameAt < 15000) {
+      return this.latestPreviewJpeg;
+    }
+    // Valid 1x1 dark pixel JPEG fallback so iOS 8 / Android 4.4 <img> never breaks on idle
+    return Buffer.from(
+      '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+      'base64'
+    );
+  }
+
+  private async maybeSampleActiveRecordingFrame(): Promise<void> {
+    if (this.remoteSnapshotBusy || !this.isRemotePreviewRequested()) return;
+    // If desktop browser is already streaming live frames recently, skip disk FFmpeg probe
+    if (Date.now() - this.lastRemoteFrameAt < 1100) return;
+    if (
+      this.state.phase !== 'recording' ||
+      !this.state.tempMpgPath ||
+      !fs.existsSync(this.state.tempMpgPath)
+    ) {
+      return;
+    }
+    try {
+      const stat = fs.statSync(this.state.tempMpgPath);
+      if (stat.size < 32768) return;
+    } catch {
+      return;
+    }
+
+    this.remoteSnapshotBusy = true;
+    try {
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      const jpeg = await new Promise<Buffer | null>((resolve) => {
+        const proc = spawn(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-sseof',
+            '-0.35',
+            '-i',
+            this.state.tempMpgPath!,
+            '-frames:v',
+            '1',
+            '-s',
+            '480x270',
+            '-q:v',
+            '9',
+            '-f',
+            'image2pipe',
+            '-vcodec',
+            'mjpeg',
+            'pipe:1',
+          ],
+          { shell: false }
+        );
+        const chunks: Buffer[] = [];
+        const timer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+          resolve(null);
+        }, 2500);
+        proc.stdout.on('data', (c: Buffer) => chunks.push(c));
+        proc.on('error', () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
+        proc.on('close', () => {
+          clearTimeout(timer);
+          resolve(chunks.length > 0 ? Buffer.concat(chunks) : null);
+        });
+      });
+      if (jpeg) {
+        this.pushRemotePreviewFrame(jpeg);
+      }
+    } catch {
+      // ignore snapshot extraction error
+    } finally {
+      this.remoteSnapshotBusy = false;
+    }
   }
 
   public async startStandbyV4l2Preview(

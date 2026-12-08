@@ -124,3 +124,30 @@ export interface StartJobPayload {
   browserMimeType?: string;
   cpuProfile?: CpuProfile;
 }
+
+export interface ScheduledRecording {
+  id: string;
+  scheduledAt: string;
+  status: 'pending' | 'started' | 'cancelled' | 'failed';
+  errorMessage: string | null;
+  payload: StartJobPayload;
+}
+
+export interface UpnpStatus {
+  enabled: boolean;
+  listening: boolean;
+  udn: string;
+  friendlyName: string;
+  httpPort: number;
+  ssdpAddress: string;
+  ssdpPort: number;
+  deviceXmlUrl: string;
+  remoteWebUrl: string;
+  previewMjpegUrl: string;
+  lanUrls: string[];
+  mSearchCount: number;
+  notifyCount: number;
+  lastError: string | null;
+  activeRemoteViewers: number;
+}
+

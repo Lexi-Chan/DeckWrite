@@ -88,8 +88,9 @@ jobs:
           path: dist-deb/deckwrite-*-windows-x64.zip
 
   build-macos:
-    name: Build macOS Universal App & DMG
-    runs-on: macos-latest
+    name: Build macOS Universal App Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -107,20 +108,65 @@ jobs:
             npm install
           fi
 
-      - name: Build macOS .app tarball & .dmg disk image
-        run: npm run build && node scripts/build-crossplatform.mjs --macos --dmg
+      - name: Build macOS .app tarball
+        run: npm run build && node scripts/build-crossplatform.mjs --macos
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-macos
+          path: dist-deb/deckwrite-*-macos-universal.tar.gz
+
+  build-mobile:
+    name: Build DeckWrite Remote (Android APK & iOS Source)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Install Android SDK Platform 35 & Build Tools 35.0.0
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" || true
+          fi
+
+      - name: Build Android 4.4–16 APK
+        working-directory: mobile/android
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Package Mobile Remote Artifacts
+        run: |
+          node scripts/build-crossplatform.mjs --mobile
+          ls -lh dist-deb/
+
+      - name: Upload Mobile Remote artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: deckwrite-mobile-remote
           path: |
-            dist-deb/deckwrite-*-macos-universal.tar.gz
-            dist-deb/deckwrite-*-macos-universal.dmg
+            dist-deb/deckwrite-remote-*-android.apk
+            dist-deb/deckwrite-remote-*-android-source.zip
+            dist-deb/deckwrite-remote-*-ios-source.zip
 
   publish-release:
     name: Publish Cross-Platform GitHub Release
-    needs: [build, build-windows, build-macos]
+    needs: [build, build-windows, build-macos, build-mobile]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
@@ -145,6 +191,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: deckwrite-macos
+          path: release-assets
+
+      - name: Download Mobile Remote artifacts
+        if: needs.build-mobile.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: deckwrite-mobile-remote
           path: release-assets
 
       - name: List release assets

@@ -17,6 +17,9 @@ A cross-platform, real-time DVD-Video recorder web application for **Linux/Debia
   - Clicking **Format Now** marks the selected drive as pre-formatted, transforming the main action into **Record & Burn** so formatting is skipped when the job starts. Jumping straight to recording formats the disc automatically beforehand.
 - **Adaptive 2.35 GB Quality**
   - Whenever less than `2.35 GB` is about to be burned to disc, DeckWrite automatically adapts MPEG-2 video (`0500`–`9000 kbps`) and AC-3 audio (`64`–`448 kbps`) to target `2.35 GB` cleanly, with an optional **Exact 2.35G** lock mode and `standard` / `legacy-fast` CPU profiles.
+- **UPnP Discovery & DeckWrite Remote (Android 4.4–Latest & iOS 8–27)**
+  - Every computer version (Linux, Windows, macOS) runs a UPnP SSDP responder (`239.255.255.250:1900`), SOAP control service (`/upnp/control`), recording scheduler (`/api/schedule`), live MJPEG capture preview (`/api/remote/preview.mjpeg`), and an ultra-compatible ES5 remote web UI at `http://<host-ip>:3000/remote` for Android 4.4 WebView and iOS 8 Safari.
+  - Native **DeckWrite Remote** mobile projects live in [`mobile/android/`](./mobile/android) (`minSdk 19` Android 4.4 KitKat – SDK 35) and [`mobile/ios/`](./mobile/ios) (Objective-C/UIKit, `iOS 8.0` – `iOS 27`).
 - **Universal DeckWrite OS Builder Kit (`os-builder/`)**
   - Dedicated kiosk appliance builders for Modern PCs (`amd64`), Legacy XP-era 32-bit x86 (`i386`), Legacy Win7-era 64-bit (`amd64`), Raspberry Pi 1–5 (`pi1`, `pi2-3`, `pi3-4-5` with Official 7" DSI Touchscreen drivers), and existing Debian/Raspberry Pi OS converters.
 
@@ -45,6 +48,11 @@ A cross-platform, real-time DVD-Video recorder web application for **Linux/Debia
    ```
 2. Log out/in if needed, then run `deckwrite` and open `http://127.0.0.1:3000`.
 
+### DeckWrite Remote (Android 4.4+ & iOS 8–27)
+- **Android (`4.4 KitKat` – Latest Android):** Sideload `deckwrite-remote-1.1.0-android.apk` from GitHub Releases or build [`mobile/android/`](./mobile/android) with Android Studio / Gradle.
+- **iOS (`8.0` – `27`):** Open [`mobile/ios/DeckWriteRemote.xcodeproj`](./mobile/ios/DeckWriteRemote.xcodeproj) in Xcode to build for any iOS 8–27 device.
+- **No-Install Legacy Web Browser:** On any Android 4.4 or iOS 8 device on the same Wi-Fi, open `http://<computer-ip>:3000/remote` (or view live endpoints in the desktop **Remote / UPnP** tab).
+
 ---
 
 ## Development & Building Packages Locally
@@ -55,21 +63,23 @@ npm run dev                 # Start dev server on http://localhost:3000
 npm run build:deb           # Build Debian .deb + OS kit tarball -> dist-deb/
 npm run build:windows       # Build Windows x64 ZIP -> dist-deb/
 npm run build:macos         # Build macOS .app tarball -> dist-deb/
-npm run build:crossplatform # Build both Windows & macOS bundles -> dist-deb/
+npm run build:crossplatform # Build Windows, macOS, and Android/iOS source bundles -> dist-deb/
 ```
 
 ---
 
 ## GitHub Actions & Automated Releases
 
-The workflow in [`.github/workflows/build.yml`](./.github/workflows/build.yml) builds across **Ubuntu**, **Windows**, and **macOS** runners on pushes to `main`/`master` and `v*` tags, and publishes to **GitHub Releases** via `softprops/action-gh-release@v3`:
+The workflow in [`.github/workflows/build.yml`](./.github/workflows/build.yml) builds all desktop and mobile packages across **Ubuntu** and **Windows** runners on pushes to `main`/`master` and `v*` tags, and publishes to **GitHub Releases** via `softprops/action-gh-release@v3`:
 - `deckwrite_*_all.deb` & `deckwrite-os-kit-*.tar.gz`
 - `deckwrite-*-windows-x64.zip` (with bundled portable `node.exe`)
-- `deckwrite-*-macos-universal.dmg` & `.tar.gz`
+- `deckwrite-*-macos-universal.tar.gz`
+- `deckwrite-remote-*-android.apk`, `deckwrite-remote-*-android-source.zip`, & `deckwrite-remote-*-ios-source.zip`
 - Bootable PC, Legacy x86, and Raspberry Pi `.iso.xz`/`.img.xz` images (on `v*` tags or manual `build_os_images = true`)
 
 ---
 
 ## Reporting Problems
 
-Because this codebase was entirely vibecoded, edge cases and broken hardware/OS combinations are expected. If something fails to build, boot, detect your drive, capture audio/video, or burn a disc, please **open an issue** on this repository with your OS version, hardware specs (PC/Mac/RPi, capture card, optical drive), and terminal or DeckWrite log output.
+Because this codebase was entirely vibecoded, edge cases and broken hardware/OS combinations are expected. If something fails to build, boot, detect your drive, capture audio/video, discover devices over UPnP, or burn a disc, please **open an issue** on this repository with your OS version, hardware specs (PC/Mac/RPi, capture card, optical drive, mobile OS version), and terminal or DeckWrite log output.
+

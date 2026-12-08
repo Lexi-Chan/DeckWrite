@@ -15,7 +15,18 @@ import {
   validateOpticalDevice,
   validateVideoDevice,
 } from './server/dvdPipeline';
-import type { FormatMode, StartJobPayload } from './src/types/recorder';
+import { REMOTE_LEGACY_HTML } from './server/remoteLegacyHtml';
+import {
+  UpnpService,
+  buildSoapFault,
+  buildSoapResponse,
+  extractSoapTag,
+} from './server/upnpService';
+import type {
+  FormatMode,
+  StartJobPayload,
+  SystemCapabilities,
+} from './src/types/recorder';
 
 const currentDir =
   typeof __dirname !== 'undefined'
@@ -23,11 +34,42 @@ const currentDir =
     : path.dirname(fileURLToPath(import.meta.url));
 
 async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
   const app = express();
   const server = http.createServer(app);
   const engine = new DvdRecorderEngine();
+  const upnp = new UpnpService(PORT, () => engine.getRemoteViewerCount());
+
+  // Allow cross-origin UPnP / legacy mobile browser requests on LAN
+  app.use((req, res, next) => {
+    if (
+      req.path.startsWith('/upnp/') ||
+      req.path.startsWith('/api/') ||
+      req.path === '/remote'
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, SOAPAction');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
 
   app.use(express.json({ limit: '1mb' }));
+
+  // Cached system capabilities for fast mobile remote polling (10s TTL)
+  let cachedCaps: { at: number; data: SystemCapabilities } | null = null;
+  const getCachedCapabilities = async (force = false): Promise<SystemCapabilities> => {
+    if (!force && cachedCaps && Date.now() - cachedCaps.at < 10_000) {
+      return cachedCaps.data;
+    }
+    const data = await getSystemCapabilities();
+    cachedCaps = { at: Date.now(), data };
+    return data;
+  };
 
   // WebSocket server for real-time job state updates + live binary capture stream
   // Use noServer so Vite HMR upgrades on the same HTTP server are never rejected
@@ -63,15 +105,46 @@ async function startServer() {
     broadcastJson('history', history);
   });
 
+  engine.on('schedules', (schedules) => {
+    broadcastJson('schedules', schedules);
+  });
+
+  engine.on('remote-viewer-change', (active: boolean) => {
+    broadcastJson('remote-preview-requested', active);
+  });
+
   wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ type: 'state', data: engine.getState() }));
     ws.send(JSON.stringify({ type: 'history', data: engine.getHistory() }));
+    ws.send(
+      JSON.stringify({
+        type: 'schedules',
+        data: engine.getScheduledRecordings(),
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'remote-preview-requested',
+        data: engine.isRemotePreviewRequested(),
+      })
+    );
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
         const buf = Buffer.isBuffer(data)
           ? data
           : Buffer.from(data as ArrayBuffer);
+        // Magic prefix 'DWRJ' = Desktop live capture JPEG preview frame for mobile UPnP remote
+        if (
+          buf.length > 8 &&
+          buf[0] === 0x44 &&
+          buf[1] === 0x57 &&
+          buf[2] === 0x52 &&
+          buf[3] === 0x4a
+        ) {
+          engine.pushRemotePreviewFrame(buf.subarray(4));
+          return;
+        }
         engine.writeBrowserStreamChunk(buf);
       }
     });
@@ -88,7 +161,7 @@ async function startServer() {
   // --- API Routes ---
   app.get('/api/system/status', async (_req, res) => {
     try {
-      const caps = await getSystemCapabilities();
+      const caps = await getCachedCapabilities(true);
       res.json(caps);
     } catch (err) {
       res.status(500).json({
@@ -395,6 +468,358 @@ async function startServer() {
     res.status(404).json({ error: 'macOS package has not been built yet.' });
   });
 
+  const androidApkName = 'deckwrite-remote-1.1.0-android.apk';
+  const androidZipName = 'deckwrite-remote-1.1.0-android-source.zip';
+  const iosZipName = 'deckwrite-remote-1.1.0-ios-source.zip';
+
+  app.get('/api/package/android/info', (_req, res) => {
+    try {
+      const apk = inspectFileInfo(androidApkName);
+      const chosen = apk.available ? apk : inspectFileInfo(androidZipName);
+      res.json({
+        available: chosen.available,
+        filename: chosen.filename,
+        sizeBytes: chosen.sizeBytes,
+        sha256: chosen.sha256,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to inspect Android package.',
+      });
+    }
+  });
+
+  app.get('/api/package/android', (_req, res) => {
+    const apkPath = resolveDistArtifact(androidApkName);
+    const zipPath = resolveDistArtifact(androidZipName);
+    if (fs.existsSync(apkPath)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', `attachment; filename="${androidApkName}"`);
+      res.sendFile(apkPath);
+      return;
+    }
+    if (fs.existsSync(zipPath)) {
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${androidZipName}"`);
+      res.sendFile(zipPath);
+      return;
+    }
+    res.status(404).json({ error: 'Android remote package has not been built yet.' });
+  });
+
+  app.get('/api/package/ios/info', (_req, res) => {
+    try {
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(iosZipName);
+      res.json({ available, filename, sizeBytes, sha256 });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to inspect iOS package.',
+      });
+    }
+  });
+
+  app.get('/api/package/ios', (_req, res) => {
+    const iosPath = resolveDistArtifact(iosZipName);
+    if (!fs.existsSync(iosPath)) {
+      res.status(404).json({ error: 'iOS remote project has not been built yet.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${iosZipName}"`);
+    res.sendFile(iosPath);
+  });
+
+  // --- Scheduling & UPnP / Legacy Mobile Remote Endpoints ---
+  const normalizeStartPayload = (body: Partial<StartJobPayload>): StartJobPayload => {
+    const parsedAudioBackend =
+      body.linuxAudioBackend === 'alsa' ||
+      body.linuxAudioBackend === 'avfoundation' ||
+      body.linuxAudioBackend === 'dshow'
+        ? body.linuxAudioBackend
+        : 'pulse';
+    return {
+      captureEngine:
+        body.captureEngine === 'linux-v4l2' ? 'linux-v4l2' : 'browser-stream',
+      drive: String(body.drive || defaultOpticalDrive()),
+      volumeLabel: String(body.volumeLabel || 'DECKWRITE_DVD'),
+      tvStandard: body.tvStandard === 'pal' ? 'pal' : 'ntsc',
+      aspectRatio: body.aspectRatio === '4:3' ? '4:3' : '16:9',
+      formatMode: body.formatMode === 'full' ? 'full' : 'quick',
+      qualityMode:
+        body.qualityMode === 'lock-235'
+          ? 'lock-235'
+          : body.qualityMode === 'fixed-2500'
+          ? 'fixed-2500'
+          : 'adaptive-235',
+      durationSeconds: Number(body.durationSeconds || 7200),
+      linuxVideoDevice: body.linuxVideoDevice
+        ? String(body.linuxVideoDevice)
+        : undefined,
+      linuxAudioDevice: body.linuxAudioDevice
+        ? String(body.linuxAudioDevice)
+        : undefined,
+      linuxAudioBackend: parsedAudioBackend,
+      browserMimeType: body.browserMimeType
+        ? String(body.browserMimeType)
+        : undefined,
+      cpuProfile: body.cpuProfile === 'legacy-fast' ? 'legacy-fast' : 'standard',
+    };
+  };
+
+  app.get('/api/schedule', (_req, res) => {
+    res.json(engine.getScheduledRecordings());
+  });
+
+  app.post('/api/schedule', (req, res) => {
+    try {
+      const body = req.body as {
+        scheduledAt?: string;
+        delayMinutes?: number;
+        payload?: Partial<StartJobPayload>;
+      };
+      const payload = normalizeStartPayload(body?.payload || (req.body as Partial<StartJobPayload>));
+      const created = engine.scheduleRecording({
+        scheduledAt: typeof body?.scheduledAt === 'string' ? body.scheduledAt : undefined,
+        delayMinutes: typeof body?.delayMinutes === 'number' ? body.delayMinutes : undefined,
+        payload,
+      });
+      res.json(created);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to schedule recording.',
+      });
+    }
+  });
+
+  app.post('/api/schedule/:id/cancel', (req, res) => {
+    const ok = engine.cancelScheduledRecording(String(req.params.id || ''));
+    res.json({ success: ok, schedules: engine.getScheduledRecordings() });
+  });
+
+  app.delete('/api/schedule/:id', (req, res) => {
+    const ok = engine.cancelScheduledRecording(String(req.params.id || ''));
+    res.json({ success: ok, schedules: engine.getScheduledRecordings() });
+  });
+
+  app.get('/api/upnp/status', (_req, res) => {
+    res.json(upnp.getStatus());
+  });
+
+  app.post('/api/upnp/config', (req, res) => {
+    const status = upnp.setConfig({
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      friendlyName:
+        typeof req.body?.friendlyName === 'string'
+          ? req.body.friendlyName
+          : undefined,
+    });
+    res.json(status);
+  });
+
+  app.get('/upnp/device.xml', (req, res) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(upnp.renderDeviceDescriptionXml(req.headers.host));
+  });
+
+  app.get('/upnp/scpd.xml', (_req, res) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(upnp.renderScpdXml());
+  });
+
+  app.post(
+    '/upnp/control',
+    express.text({ type: ['text/xml', 'application/xml', '*/*'], limit: '256kb' }),
+    async (req, res) => {
+      const xml = typeof req.body === 'string' ? req.body : '';
+      const soapHeader = String(req.headers.soapaction || '');
+      const actionMatch =
+        soapHeader.match(/#([A-Za-z0-9_]+)/) ||
+        xml.match(/<u:([A-Za-z0-9_]+)/) ||
+        xml.match(/<([A-Za-z0-9_]+)\s+xmlns=/);
+      const action = actionMatch ? actionMatch[1] : '';
+
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      try {
+        if (action === 'GetStatus') {
+          res.send(
+            buildSoapResponse('GetStatus', {
+              StatusJson: JSON.stringify({
+                jobState: engine.getState(),
+                schedules: engine.getScheduledRecordings(),
+              }),
+            })
+          );
+          return;
+        }
+        if (action === 'GetCapabilities') {
+          const caps = await getCachedCapabilities(false);
+          res.send(
+            buildSoapResponse('GetCapabilities', {
+              CapabilitiesJson: JSON.stringify(caps),
+            })
+          );
+          return;
+        }
+        if (action === 'StartRecording') {
+          const rawJson = extractSoapTag(xml, 'PayloadJson') || '{}';
+          const parsed = JSON.parse(rawJson) as Partial<StartJobPayload>;
+          const st = await engine.startJob(normalizeStartPayload(parsed));
+          res.send(
+            buildSoapResponse('StartRecording', {
+              ResultJson: JSON.stringify(st),
+            })
+          );
+          return;
+        }
+        if (action === 'ScheduleRecording') {
+          const rawJson = extractSoapTag(xml, 'ScheduleJson') || '{}';
+          const parsed = JSON.parse(rawJson) as {
+            scheduledAt?: string;
+            delayMinutes?: number;
+            payload?: Partial<StartJobPayload>;
+          };
+          const created = engine.scheduleRecording({
+            scheduledAt: parsed.scheduledAt,
+            delayMinutes: parsed.delayMinutes,
+            payload: normalizeStartPayload(parsed.payload || {}),
+          });
+          res.send(
+            buildSoapResponse('ScheduleRecording', {
+              ResultJson: JSON.stringify(created),
+            })
+          );
+          return;
+        }
+        if (action === 'StopRecording') {
+          engine.stopRecordingEarly();
+          res.send(
+            buildSoapResponse('StopRecording', {
+              ResultJson: JSON.stringify({ success: true }),
+            })
+          );
+          return;
+        }
+        if (action === 'AbortRecording') {
+          engine.abortJob();
+          res.send(
+            buildSoapResponse('AbortRecording', {
+              ResultJson: JSON.stringify({ success: true }),
+            })
+          );
+          return;
+        }
+        if (action === 'FormatDisc') {
+          const drive = validateOpticalDevice(
+            extractSoapTag(xml, 'Drive') || defaultOpticalDrive()
+          );
+          const mode: FormatMode =
+            extractSoapTag(xml, 'FormatMode') === 'full' ? 'full' : 'quick';
+          const result = await engine.formatDiscOnly(drive, mode);
+          res.send(
+            buildSoapResponse('FormatDisc', {
+              ResultJson: JSON.stringify(result),
+            })
+          );
+          return;
+        }
+        if (action === 'EjectDisc') {
+          const drive = validateOpticalDevice(
+            extractSoapTag(xml, 'Drive') || defaultOpticalDrive()
+          );
+          await engine.ejectDisc(drive);
+          res.send(
+            buildSoapResponse('EjectDisc', {
+              ResultJson: JSON.stringify({ success: true }),
+            })
+          );
+          return;
+        }
+        res.status(500).send(buildSoapFault(`Unknown UPnP action: ${action}`));
+      } catch (err) {
+        res
+          .status(500)
+          .send(
+            buildSoapFault(
+              err instanceof Error ? err.message : 'UPnP SOAP action failed.'
+            )
+          );
+      }
+    }
+  );
+
+  app.get('/api/remote/info', async (_req, res) => {
+    try {
+      const caps = await getCachedCapabilities(false);
+      res.json({
+        upnp: upnp.getStatus(),
+        jobState: engine.getState(),
+        capabilities: {
+          hostOs: caps.hostOs,
+          hostname: caps.hostname,
+          allCoreInstalled: caps.allCoreInstalled,
+          opticalDrives: caps.opticalDrives.map((d) => ({
+            device: d.device,
+            model: d.model,
+            vendor: d.vendor,
+            mediaStatus: d.mediaStatus,
+          })),
+          linuxVideoDevices: caps.linuxVideoDevices,
+          linuxAudioDevices: caps.linuxAudioDevices,
+        },
+        schedules: engine.getScheduledRecordings(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Remote info failed.',
+      });
+    }
+  });
+
+  app.get('/api/remote/preview.jpg', (_req, res) => {
+    const jpeg = engine.getLatestPreviewJpeg();
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Content-Length', String(jpeg.length));
+    res.send(jpeg);
+  });
+
+  app.get('/api/remote/preview.mjpeg', (req, res) => {
+    const boundary = 'deckwriteframe';
+    res.writeHead(200, {
+      'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+
+    const writeFrame = (jpeg: Buffer) => {
+      if (res.writableEnded) return;
+      res.write(
+        `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
+      );
+      res.write(jpeg);
+      res.write('\r\n');
+    };
+
+    writeFrame(engine.getLatestPreviewJpeg());
+    const remove = engine.addMjpegListener(writeFrame);
+    const keepalive = setInterval(() => {
+      writeFrame(engine.getLatestPreviewJpeg());
+    }, 3000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      remove();
+    });
+  });
+
+  app.get('/remote', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(REMOTE_LEGACY_HTML);
+  });
+
   app.get('/api/os/kit/info', (_req, res) => {
     try {
       const { available, filename, sizeBytes, sha256 } = inspectFileInfo(kitFileName);
@@ -421,7 +846,7 @@ async function startServer() {
   });
 
   app.get('/api/os/network', (_req, res) => {
-    const port = Number(process.env.PORT) || 3000;
+    const port = PORT;
     const hostname = os.hostname();
     const ifaces = os.networkInterfaces();
     const urls: string[] = [];
@@ -495,10 +920,16 @@ async function startServer() {
     });
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`DeckWrite server listening on http://0.0.0.0:${PORT}`);
+    upnp.start();
   });
+
+  const shutdown = () => {
+    upnp.stop();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

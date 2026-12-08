@@ -14,6 +14,7 @@ import { DeckWriteOsView } from './components/DeckWriteOsView';
 import { HardwareCheckView } from './components/HardwareCheckView';
 import { HistoryView } from './components/HistoryView';
 import { PipelineStrip } from './components/PipelineStrip';
+import { UpnpRemoteView } from './components/UpnpRemoteView';
 import { formatVideoKbps, planDiscBitrates } from './lib/bitratePlanner';
 import type {
   ActiveJobState,
@@ -23,11 +24,12 @@ import type {
   CpuProfile,
   FormatMode,
   QualityMode,
+  ScheduledRecording,
   SystemCapabilities,
   TvStandard,
 } from './types/recorder';
 
-type ActiveTab = 'deck' | 'logs' | 'hardware' | 'os' | 'history';
+type ActiveTab = 'deck' | 'logs' | 'hardware' | 'os' | 'remote' | 'history';
 
 const INITIAL_BITRATE_PLAN = planDiscBitrates(7200, 'adaptive-235');
 
@@ -109,6 +111,8 @@ export function App() {
 
   const [jobState, setJobState] = useState<ActiveJobState>(INITIAL_JOB_STATE);
   const [history, setHistory] = useState<CompletedJobRecord[]>([]);
+  const [schedules, setSchedules] = useState<ScheduledRecording[]>([]);
+  const [remotePreviewRequested, setRemotePreviewRequested] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
@@ -246,14 +250,19 @@ export function App() {
     void refreshSystemStatus();
     void (async () => {
       try {
-        const [sRes, hRes] = await Promise.all([
+        const [sRes, hRes, scRes] = await Promise.all([
           fetch('/api/job/state'),
           fetch('/api/job/history'),
+          fetch('/api/schedule'),
         ]);
         if (sRes.ok) setJobState(normalizeJobState(await sRes.json()));
         if (hRes.ok) {
           const hist = await hRes.json();
           if (Array.isArray(hist)) setHistory(hist as CompletedJobRecord[]);
+        }
+        if (scRes.ok) {
+          const sched = await scRes.json();
+          if (Array.isArray(sched)) setSchedules(sched as ScheduledRecording[]);
         }
       } catch {
         // ignore
@@ -292,6 +301,10 @@ export function App() {
                 setJobState(normalizeJobState(msg.data));
               } else if (msg.type === 'history' && Array.isArray(msg.data)) {
                 setHistory(msg.data as CompletedJobRecord[]);
+              } else if (msg.type === 'schedules' && Array.isArray(msg.data)) {
+                setSchedules(msg.data as ScheduledRecording[]);
+              } else if (msg.type === 'remote-preview-requested') {
+                setRemotePreviewRequested(Boolean(msg.data));
               }
             } catch {
               // ignore
@@ -644,6 +657,19 @@ export function App() {
     }
   };
 
+  const handleRemotePreviewFrame = useCallback((jpegBytes: ArrayBuffer) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const src = new Uint8Array(jpegBytes);
+    const packet = new Uint8Array(4 + src.length);
+    packet[0] = 0x44; // 'D'
+    packet[1] = 0x57; // 'W'
+    packet[2] = 0x52; // 'R'
+    packet[3] = 0x4a; // 'J'
+    packet.set(src, 4);
+    ws.send(packet.buffer);
+  }, []);
+
   const isDrivePreFormatted = (jobState.preFormattedDrives || []).includes(drive);
 
   const currentDriveInfo = capabilities?.opticalDrives.find(
@@ -765,6 +791,17 @@ export function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('remote')}
+              className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 border-b-2 ${
+                activeTab === 'remote'
+                  ? 'text-white border-red-500'
+                  : 'text-slate-400 border-transparent hover:text-white'
+              }`}
+            >
+              Remote / UPnP
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('history')}
               className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 border-b-2 ${
                 activeTab === 'history'
@@ -863,6 +900,8 @@ export function App() {
                 durationSeconds={jobState.durationSeconds}
                 selectedVideoLabel={selectedVideoLabel}
                 selectedAudioLabel={selectedAudioLabel}
+                remotePreviewRequested={remotePreviewRequested}
+                onRemotePreviewFrame={handleRemotePreviewFrame}
               />
 
               <PipelineStrip
@@ -1516,6 +1555,23 @@ export function App() {
         )}
 
         {activeTab === 'os' && <DeckWriteOsView />}
+
+        {activeTab === 'remote' && (
+          <UpnpRemoteView
+            schedules={schedules}
+            capabilities={capabilities}
+            jobState={jobState}
+            defaultDrive={drive}
+            defaultTvStandard={tvStandard}
+            defaultAspectRatio={aspectRatio}
+            defaultFormatMode={formatMode}
+            defaultQualityMode={qualityMode}
+            defaultCaptureEngine={captureEngine}
+            defaultLinuxVideo={selectedLinuxVideo}
+            defaultLinuxAudio={selectedLinuxAudio}
+            onSchedulesUpdated={setSchedules}
+          />
+        )}
 
         {activeTab === 'history' && <HistoryView history={history} />}
       </main>

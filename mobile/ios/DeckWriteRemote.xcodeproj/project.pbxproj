@@ -1,0 +1,244 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		D10000010000000000000001 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000010000000000000001 /* main.m */; };
+		D10000020000000000000001 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000020000000000000001 /* AppDelegate.m */; };
+		D10000030000000000000001 /* DWHost.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000030000000000000001 /* DWHost.m */; };
+		D10000040000000000000001 /* DWSsdpScanner.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000040000000000000001 /* DWSsdpScanner.m */; };
+		D10000050000000000000001 /* DWDeckClient.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000050000000000000001 /* DWDeckClient.m */; };
+		D10000060000000000000001 /* DWScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000060000000000000001 /* DWScannerViewController.m */; };
+		D10000070000000000000001 /* DWDeckViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = D20000070000000000000001 /* DWDeckViewController.m */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D20000000000000000000001 /* DeckWriteRemote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DeckWriteRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D20000010000000000000001 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+		D20000020000000000000001 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		D20000030000000000000001 /* DWHost.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DWHost.m; sourceTree = "<group>"; };
+		D20000040000000000000001 /* DWSsdpScanner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DWSsdpScanner.m; sourceTree = "<group>"; };
+		D20000050000000000000001 /* DWDeckClient.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DWDeckClient.m; sourceTree = "<group>"; };
+		D20000060000000000000001 /* DWScannerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DWScannerViewController.m; sourceTree = "<group>"; };
+		D20000070000000000000001 /* DWDeckViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DWDeckViewController.m; sourceTree = "<group>"; };
+		D20000120000000000000001 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
+		D20000130000000000000001 /* DWHost.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DWHost.h; sourceTree = "<group>"; };
+		D20000140000000000000001 /* DWSsdpScanner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DWSsdpScanner.h; sourceTree = "<group>"; };
+		D20000150000000000000001 /* DWDeckClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DWDeckClient.h; sourceTree = "<group>"; };
+		D20000160000000000000001 /* DWScannerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DWScannerViewController.h; sourceTree = "<group>"; };
+		D20000170000000000000001 /* DWDeckViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DWDeckViewController.h; sourceTree = "<group>"; };
+		D20000990000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D40000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				D40000020000000000000001 /* DeckWriteRemote */,
+				D40000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D40000020000000000000001 /* DeckWriteRemote */ = {
+			isa = PBXGroup;
+			children = (
+				D20000010000000000000001 /* main.m */,
+				D20000120000000000000001 /* AppDelegate.h */,
+				D20000020000000000000001 /* AppDelegate.m */,
+				D20000130000000000000001 /* DWHost.h */,
+				D20000030000000000000001 /* DWHost.m */,
+				D20000140000000000000001 /* DWSsdpScanner.h */,
+				D20000040000000000000001 /* DWSsdpScanner.m */,
+				D20000150000000000000001 /* DWDeckClient.h */,
+				D20000050000000000000001 /* DWDeckClient.m */,
+				D20000160000000000000001 /* DWScannerViewController.h */,
+				D20000060000000000000001 /* DWScannerViewController.m */,
+				D20000170000000000000001 /* DWDeckViewController.h */,
+				D20000070000000000000001 /* DWDeckViewController.m */,
+				D20000990000000000000001 /* Info.plist */,
+			);
+			path = DeckWriteRemote;
+			sourceTree = "<group>";
+		};
+		D40000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D20000000000000000000001 /* DeckWriteRemote.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D50000010000000000000001 /* DeckWriteRemote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D60000020000000000000001 /* Build configuration list for PBXNativeTarget "DeckWriteRemote" */;
+			buildPhases = (
+				D70000010000000000000001 /* Sources */,
+				D30000010000000000000001 /* Frameworks */,
+				D80000010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DeckWriteRemote;
+			productName = DeckWriteRemote;
+			productReference = D20000000000000000000001 /* DeckWriteRemote.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D90000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					D50000010000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = D60000010000000000000001 /* Build configuration list for PBXProject "DeckWriteRemote" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = D40000010000000000000001;
+			productRefGroup = D40000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D50000010000000000000001 /* DeckWriteRemote */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D80000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D70000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000010000000000000001 /* main.m in Sources */,
+				D10000020000000000000001 /* AppDelegate.m in Sources */,
+				D10000030000000000000001 /* DWHost.m in Sources */,
+				D10000040000000000000001 /* DWSsdpScanner.m in Sources */,
+				D10000050000000000000001 /* DWDeckClient.m in Sources */,
+				D10000060000000000000001 /* DWScannerViewController.m in Sources */,
+				D10000070000000000000001 /* DWDeckViewController.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		DA0000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				MTL_ENABLE_DEBUG_INFO = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		DA0000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		DA0000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 2;
+				INFOPLIST_FILE = DeckWriteRemote/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.deckwrite.remote;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		DA0000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 2;
+				INFOPLIST_FILE = DeckWriteRemote/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.deckwrite.remote;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D60000010000000000000001 /* Build configuration list for PBXProject "DeckWriteRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0000010000000000000001 /* Debug */,
+				DA0000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D60000020000000000000001 /* Build configuration list for PBXNativeTarget "DeckWriteRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0000030000000000000001 /* Debug */,
+				DA0000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D90000010000000000000001 /* Project object */;
+}

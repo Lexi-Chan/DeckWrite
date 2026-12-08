@@ -28,6 +28,8 @@ interface CaptureMonitorProps {
   durationSeconds: number;
   selectedVideoLabel: string;
   selectedAudioLabel: string;
+  remotePreviewRequested?: boolean;
+  onRemotePreviewFrame?: (jpegBytes: ArrayBuffer) => void;
 }
 
 function formatTimecode(totalSec: number): string {
@@ -56,6 +58,8 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
   durationSeconds,
   selectedVideoLabel,
   selectedAudioLabel,
+  remotePreviewRequested = false,
+  onRemotePreviewFrame,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -244,6 +248,61 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
       await containerRef.current.requestFullscreen();
     }
   };
+
+  // Push lightweight 480x270 JPEG preview frames to server while mobile remote viewers are watching
+  useEffect(() => {
+    if (!remotePreviewRequested || !previewActive || !onRemotePreviewFrame) {
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 270;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let stopped = false;
+    let inFlight = false;
+
+    const timer = window.setInterval(() => {
+      if (stopped || inFlight) return;
+      const videoEl = videoRef.current;
+      if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) return;
+
+      inFlight = true;
+      try {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob || stopped) {
+              inFlight = false;
+              return;
+            }
+            blob
+              .arrayBuffer()
+              .then((buf) => {
+                if (!stopped) onRemotePreviewFrame(buf);
+              })
+              .catch(() => {})
+              .finally(() => {
+                inFlight = false;
+              });
+          },
+          'image/jpeg',
+          0.65
+        );
+      } catch {
+        inFlight = false;
+      }
+    }, 250);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [onRemotePreviewFrame, previewActive, remotePreviewRequested]);
 
   const isRecording = jobPhase === 'recording';
 
