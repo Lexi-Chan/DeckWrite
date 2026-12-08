@@ -6,6 +6,7 @@
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIImageView *previewImageView;
+@property (nonatomic, strong) UIButton *toggleAudioButton;
 @property (nonatomic, strong) UIButton *togglePreviewButton;
 @property (nonatomic, strong) UIButton *recordNowButton;
 @property (nonatomic, strong) UIButton *formatNowButton;
@@ -14,6 +15,9 @@
 @property (nonatomic, strong) UIButton *ejectButton;
 @property (nonatomic, strong) UIButton *legacyBrowserButton;
 
+@property (nonatomic, strong) UISegmentedControl *engineSegment;
+@property (nonatomic, strong) UIButton *videoDeviceButton;
+@property (nonatomic, strong) UIButton *audioDeviceButton;
 @property (nonatomic, strong) UITextField *delayField;
 @property (nonatomic, strong) UITextField *durationField;
 @property (nonatomic, strong) UITextField *driveField;
@@ -24,12 +28,25 @@
 @property (nonatomic, strong) UIView *schedulesContainer;
 
 @property (nonatomic, strong) DWMjpegStreamer *streamer;
+@property (nonatomic, strong) DWAudioStreamer *audioStreamer;
 @property (nonatomic, strong) NSTimer *pollTimer;
 @property (nonatomic, assign) BOOL previewPlaying;
+@property (nonatomic, assign) BOOL audioPlaying;
 @property (nonatomic, assign) BOOL driveInitialized;
-@property (nonatomic, copy) NSString *defaultVideoNode;
-@property (nonatomic, copy) NSString *defaultAudioId;
-@property (nonatomic, copy) NSString *defaultAudioBackend;
+@property (nonatomic, assign) BOOL devicesInitialized;
+
+@property (nonatomic, copy) NSString *hostOs;
+@property (nonatomic, strong) NSDictionary *cachedCaps;
+@property (nonatomic, strong) NSDictionary *cachedBrowserDevices;
+@property (nonatomic, copy) NSString *selectedDirectVideoId;
+@property (nonatomic, copy) NSString *selectedDirectVideoLabel;
+@property (nonatomic, copy) NSString *selectedDirectAudioId;
+@property (nonatomic, copy) NSString *selectedDirectAudioBackend;
+@property (nonatomic, copy) NSString *selectedDirectAudioLabel;
+@property (nonatomic, copy) NSString *selectedBrowserVideoId;
+@property (nonatomic, copy) NSString *selectedBrowserVideoLabel;
+@property (nonatomic, copy) NSString *selectedBrowserAudioId;
+@property (nonatomic, copy) NSString *selectedBrowserAudioLabel;
 @property (nonatomic, strong) NSArray *schedules;
 @end
 
@@ -40,9 +57,17 @@
     if (self) {
         _host = host;
         _previewPlaying = YES;
-        _defaultVideoNode = @"/dev/video0";
-        _defaultAudioId = @"";
-        _defaultAudioBackend = @"pulse";
+        _audioPlaying = YES;
+        _hostOs = @"linux";
+        _selectedDirectVideoId = @"/dev/video0";
+        _selectedDirectVideoLabel = @"/dev/video0 (Default)";
+        _selectedDirectAudioId = @"";
+        _selectedDirectAudioBackend = @"pulse";
+        _selectedDirectAudioLabel = @"No Audio / Silent";
+        _selectedBrowserVideoId = @"";
+        _selectedBrowserVideoLabel = @"Default Browser Video";
+        _selectedBrowserAudioId = @"";
+        _selectedBrowserAudioLabel = @"Default Browser Audio";
         _schedules = @[];
     }
     return self;
@@ -54,6 +79,8 @@
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+    b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 8);
     b.layer.cornerRadius = 6.0;
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     return b;
@@ -102,7 +129,10 @@
     self.previewImageView.clipsToBounds = YES;
     [self.scrollView addSubview:self.previewImageView];
 
-    self.togglePreviewButton = [self makeButtonWithTitle:@"Pause Live Preview" color:[UIColor colorWithRed:0.12 green:0.14 blue:0.19 alpha:1.0] target:@selector(togglePreview)];
+    self.toggleAudioButton = [self makeButtonWithTitle:@"Audio: On" color:[UIColor colorWithRed:0.02 green:0.47 blue:0.34 alpha:1.0] target:@selector(toggleAudio)];
+    [self.scrollView addSubview:self.toggleAudioButton];
+
+    self.togglePreviewButton = [self makeButtonWithTitle:@"Pause Video" color:[UIColor colorWithRed:0.12 green:0.14 blue:0.19 alpha:1.0] target:@selector(togglePreview)];
     [self.scrollView addSubview:self.togglePreviewButton];
 
     self.recordNowButton = [self makeButtonWithTitle:@"Format, Record & Burn" color:[UIColor colorWithRed:0.86 green:0.15 blue:0.15 alpha:1.0] target:@selector(onRecordNow)];
@@ -122,6 +152,20 @@
 
     self.legacyBrowserButton = [self makeButtonWithTitle:@"Open Legacy Browser Remote (/remote)" color:[UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:1.0] target:@selector(onOpenBrowser)];
     [self.scrollView addSubview:self.legacyBrowserButton];
+
+    self.engineSegment = [[UISegmentedControl alloc] initWithItems:@[ @"Direct Hardware", @"Browser Capture" ]];
+    self.engineSegment.selectedSegmentIndex = 0;
+    self.engineSegment.tintColor = [UIColor lightGrayColor];
+    [self.engineSegment addTarget:self action:@selector(onEngineChanged) forControlEvents:UIControlEventValueChanged];
+    [self.scrollView addSubview:self.engineSegment];
+
+    self.videoDeviceButton = [self makeButtonWithTitle:@"Video: Default" color:[UIColor colorWithRed:0.11 green:0.13 blue:0.18 alpha:1.0] target:@selector(onPickVideoDevice:)];
+    self.videoDeviceButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [self.scrollView addSubview:self.videoDeviceButton];
+
+    self.audioDeviceButton = [self makeButtonWithTitle:@"Audio: Default" color:[UIColor colorWithRed:0.11 green:0.13 blue:0.18 alpha:1.0] target:@selector(onPickAudioDevice:)];
+    self.audioDeviceButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [self.scrollView addSubview:self.audioDeviceButton];
 
     self.delayField = [self makeTextFieldWithText:@"15" keyboard:UIKeyboardTypeNumberPad];
     [self.scrollView addSubview:self.delayField];
@@ -152,6 +196,8 @@
     [self.scrollView addSubview:self.schedulesContainer];
 
     self.streamer = [[DWMjpegStreamer alloc] init];
+    self.audioStreamer = [[DWAudioStreamer alloc] init];
+    [self updateDeviceButtonTitles];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -164,6 +210,7 @@
     [self.pollTimer invalidate];
     self.pollTimer = nil;
     [self.streamer stop];
+    [self.audioStreamer stop];
 }
 
 - (void)startPollingAndPreview {
@@ -175,6 +222,9 @@
         [self.streamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.mjpeg"] onFrame:^(UIImage *image) {
             weakSelf.previewImageView.image = image;
         }];
+    }
+    if (self.audioPlaying) {
+        [self.audioStreamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.pcm"]];
     }
 }
 
@@ -199,7 +249,9 @@
     self.previewImageView.frame = CGRectMake(pad, y, cw, videoH);
     y += videoH + 8.0;
 
-    self.togglePreviewButton.frame = CGRectMake(pad, y, cw, 34.0);
+    CGFloat halfW = (cw - 8.0) / 2.0;
+    self.toggleAudioButton.frame = CGRectMake(pad, y, halfW, 34.0);
+    self.togglePreviewButton.frame = CGRectMake(pad + halfW + 8.0, y, halfW, 34.0);
     y += 42.0;
 
     CGFloat recW = cw * 0.63;
@@ -216,7 +268,15 @@
     self.legacyBrowserButton.frame = CGRectMake(pad, y, cw, 34.0);
     y += 46.0;
 
-    CGFloat halfW = (cw - 8.0) / 2.0;
+    self.engineSegment.frame = CGRectMake(pad, y, cw, 32.0);
+    y += 40.0;
+
+    self.videoDeviceButton.frame = CGRectMake(pad, y, cw, 36.0);
+    y += 42.0;
+
+    self.audioDeviceButton.frame = CGRectMake(pad, y, cw, 36.0);
+    y += 44.0;
+
     self.delayField.frame = CGRectMake(pad, y, halfW, 36.0);
     self.durationField.frame = CGRectMake(pad + halfW + 8.0, y, halfW, 36.0);
     y += 44.0;
@@ -241,6 +301,139 @@
     self.scrollView.contentSize = CGSizeMake(w, y);
 }
 
+- (void)updateDeviceButtonTitles {
+    BOOL isBrowser = (self.engineSegment.selectedSegmentIndex == 1);
+    NSString *vLabel = isBrowser ? self.selectedBrowserVideoLabel : self.selectedDirectVideoLabel;
+    NSString *aLabel = isBrowser ? self.selectedBrowserAudioLabel : self.selectedDirectAudioLabel;
+    [self.videoDeviceButton setTitle:[NSString stringWithFormat:@"Video Device: %@", vLabel ?: @"Default"] forState:UIControlStateNormal];
+    [self.audioDeviceButton setTitle:[NSString stringWithFormat:@"Audio Device: %@", aLabel ?: @"Default"] forState:UIControlStateNormal];
+}
+
+- (void)onEngineChanged {
+    [self updateDeviceButtonTitles];
+}
+
+- (void)onPickVideoDevice:(UIButton *)sender {
+    [self.view endEditing:YES];
+    BOOL isBrowser = (self.engineSegment.selectedSegmentIndex == 1);
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select Video Capture Device"
+                                                               message:isBrowser ? @"Desktop browser cameras/capture cards" : @"Host direct capture devices"
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+
+    if (isBrowser) {
+        NSArray *bv = [self.cachedBrowserDevices[@"videoDevices"] isKindOfClass:[NSArray class]]
+            ? self.cachedBrowserDevices[@"videoDevices"]
+            : @[];
+        if (bv.count == 0) {
+            [ac addAction:[UIAlertAction actionWithTitle:@"Default Browser Video" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                weakSelf.selectedBrowserVideoId = @"";
+                weakSelf.selectedBrowserVideoLabel = @"Default Browser Video";
+                [weakSelf updateDeviceButtonTitles];
+            }]];
+        } else {
+            for (NSUInteger i = 0; i < bv.count; i++) {
+                NSDictionary *item = bv[i];
+                NSString *devId = [item[@"deviceId"] isKindOfClass:[NSString class]] ? item[@"deviceId"] : @"";
+                NSString *lbl = [item[@"label"] isKindOfClass:[NSString class]] ? item[@"label"] : [NSString stringWithFormat:@"Camera %lu", (unsigned long)(i + 1)];
+                [ac addAction:[UIAlertAction actionWithTitle:lbl style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    weakSelf.selectedBrowserVideoId = devId;
+                    weakSelf.selectedBrowserVideoLabel = lbl;
+                    [weakSelf updateDeviceButtonTitles];
+                }]];
+            }
+        }
+    } else {
+        NSArray *lv = [self.cachedCaps[@"linuxVideoDevices"] isKindOfClass:[NSArray class]]
+            ? self.cachedCaps[@"linuxVideoDevices"]
+            : @[];
+        if (lv.count == 0) {
+            NSString *defId = [self.hostOs isEqualToString:@"darwin"] ? @"0" : @"/dev/video0";
+            [ac addAction:[UIAlertAction actionWithTitle:defId style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                weakSelf.selectedDirectVideoId = defId;
+                weakSelf.selectedDirectVideoLabel = defId;
+                [weakSelf updateDeviceButtonTitles];
+            }]];
+        } else {
+            for (NSDictionary *item in lv) {
+                NSString *dev = [item[@"device"] isKindOfClass:[NSString class]] ? item[@"device"] : @"/dev/video0";
+                NSString *name = [item[@"name"] isKindOfClass:[NSString class]] ? item[@"name"] : dev;
+                NSString *title = [NSString stringWithFormat:@"%@ (%@)", name, dev];
+                [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    weakSelf.selectedDirectVideoId = dev;
+                    weakSelf.selectedDirectVideoLabel = title;
+                    [weakSelf updateDeviceButtonTitles];
+                }]];
+            }
+        }
+    }
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    if (ac.popoverPresentationController) {
+        ac.popoverPresentationController.sourceView = sender;
+        ac.popoverPresentationController.sourceRect = sender.bounds;
+    }
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)onPickAudioDevice:(UIButton *)sender {
+    [self.view endEditing:YES];
+    BOOL isBrowser = (self.engineSegment.selectedSegmentIndex == 1);
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select Audio Capture Device"
+                                                               message:isBrowser ? @"Desktop browser microphones / line-in" : @"Host direct audio inputs"
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+
+    if (isBrowser) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"Default Browser Audio" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            weakSelf.selectedBrowserAudioId = @"";
+            weakSelf.selectedBrowserAudioLabel = @"Default Browser Audio";
+            [weakSelf updateDeviceButtonTitles];
+        }]];
+        NSArray *ba = [self.cachedBrowserDevices[@"audioDevices"] isKindOfClass:[NSArray class]]
+            ? self.cachedBrowserDevices[@"audioDevices"]
+            : @[];
+        for (NSUInteger i = 0; i < ba.count; i++) {
+            NSDictionary *item = ba[i];
+            NSString *devId = [item[@"deviceId"] isKindOfClass:[NSString class]] ? item[@"deviceId"] : @"";
+            NSString *lbl = [item[@"label"] isKindOfClass:[NSString class]] ? item[@"label"] : [NSString stringWithFormat:@"Audio %lu", (unsigned long)(i + 1)];
+            [ac addAction:[UIAlertAction actionWithTitle:lbl style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                weakSelf.selectedBrowserAudioId = devId;
+                weakSelf.selectedBrowserAudioLabel = lbl;
+                [weakSelf updateDeviceButtonTitles];
+            }]];
+        }
+    } else {
+        [ac addAction:[UIAlertAction actionWithTitle:@"No Audio / Silent" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            weakSelf.selectedDirectAudioId = @"";
+            weakSelf.selectedDirectAudioBackend = @"pulse";
+            weakSelf.selectedDirectAudioLabel = @"No Audio / Silent";
+            [weakSelf updateDeviceButtonTitles];
+        }]];
+        NSArray *la = [self.cachedCaps[@"linuxAudioDevices"] isKindOfClass:[NSArray class]]
+            ? self.cachedCaps[@"linuxAudioDevices"]
+            : @[];
+        for (NSDictionary *item in la) {
+            NSString *devId = [item[@"id"] isKindOfClass:[NSString class]] ? item[@"id"] : @"";
+            NSString *backend = [item[@"backend"] isKindOfClass:[NSString class]] ? item[@"backend"] : @"pulse";
+            NSString *lbl = [item[@"label"] isKindOfClass:[NSString class]] ? item[@"label"] : devId;
+            [ac addAction:[UIAlertAction actionWithTitle:lbl style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                weakSelf.selectedDirectAudioId = devId;
+                weakSelf.selectedDirectAudioBackend = backend;
+                weakSelf.selectedDirectAudioLabel = lbl;
+                [weakSelf updateDeviceButtonTitles];
+            }]];
+        }
+    }
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    if (ac.popoverPresentationController) {
+        ac.popoverPresentationController.sourceView = sender;
+        ac.popoverPresentationController.sourceRect = sender.bounds;
+    }
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
 - (CGFloat)rebuildScheduleRowsWithWidth:(CGFloat)cw {
     for (UIView *sub in [self.schedulesContainer.subviews copy]) {
         [sub removeFromSuperview];
@@ -262,22 +455,29 @@
         NSString *when = [item[@"scheduledAt"] isKindOfClass:[NSString class]] ? item[@"scheduledAt"] : @"";
         NSDictionary *payload = [item[@"payload"] isKindOfClass:[NSDictionary class]] ? item[@"payload"] : @{};
         NSString *vol = [payload[@"volumeLabel"] isKindOfClass:[NSString class]] ? payload[@"volumeLabel"] : @"DVD";
+        NSString *eng = [payload[@"captureEngine"] isKindOfClass:[NSString class]] ? payload[@"captureEngine"] : @"linux-v4l2";
+        NSString *vDesc = [eng isEqualToString:@"browser-stream"]
+            ? ([payload[@"browserVideoDeviceId"] isKindOfClass:[NSString class]] && [payload[@"browserVideoDeviceId"] length] > 0 ? payload[@"browserVideoDeviceId"] : @"Default Browser Video")
+            : ([payload[@"linuxVideoDevice"] isKindOfClass:[NSString class]] ? payload[@"linuxVideoDevice"] : @"/dev/video0");
+        NSString *aDesc = [eng isEqualToString:@"browser-stream"]
+            ? ([payload[@"browserAudioDeviceId"] isKindOfClass:[NSString class]] && [payload[@"browserAudioDeviceId"] length] > 0 ? payload[@"browserAudioDeviceId"] : @"Default Browser Audio")
+            : ([payload[@"linuxAudioDevice"] isKindOfClass:[NSString class]] && [payload[@"linuxAudioDevice"] length] > 0 ? payload[@"linuxAudioDevice"] : @"Silent");
 
-        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, y, cw, 54.0)];
+        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, y, cw, 66.0)];
         card.backgroundColor = [UIColor colorWithRed:0.071 green:0.082 blue:0.106 alpha:1.0];
         card.layer.cornerRadius = 6.0;
 
         BOOL isPending = [status isEqualToString:@"pending"];
-        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, isPending ? cw - 90.0 : cw - 20.0, 42.0)];
+        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, isPending ? cw - 90.0 : cw - 20.0, 54.0)];
         lbl.textColor = [UIColor whiteColor];
-        lbl.font = [UIFont systemFontOfSize:12.0];
-        lbl.numberOfLines = 2;
-        lbl.text = [NSString stringWithFormat:@"%@ [%@]\n%@", vol, [status uppercaseString], when];
+        lbl.font = [UIFont systemFontOfSize:11.5];
+        lbl.numberOfLines = 3;
+        lbl.text = [NSString stringWithFormat:@"%@ [%@]\n%@\nVid: %@ • Aud: %@", vol, [status uppercaseString], when, vDesc, aDesc];
         [card addSubview:lbl];
 
         if (isPending) {
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-            btn.frame = CGRectMake(cw - 76.0, 11, 66.0, 32.0);
+            btn.frame = CGRectMake(cw - 76.0, 17, 66.0, 32.0);
             btn.backgroundColor = [UIColor colorWithRed:0.45 green:0.12 blue:0.12 alpha:1.0];
             [btn setTitle:@"Cancel" forState:UIControlStateNormal];
             [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -289,7 +489,7 @@
         }
 
         [self.schedulesContainer addSubview:card];
-        y += 62.0;
+        y += 74.0;
     }
     return y;
 }
@@ -309,16 +509,29 @@
     }];
 }
 
+- (void)toggleAudio {
+    self.audioPlaying = !self.audioPlaying;
+    if (self.audioPlaying) {
+        [self.toggleAudioButton setTitle:@"Audio: On" forState:UIControlStateNormal];
+        self.toggleAudioButton.backgroundColor = [UIColor colorWithRed:0.02 green:0.47 blue:0.34 alpha:1.0];
+        [self.audioStreamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.pcm"]];
+    } else {
+        [self.toggleAudioButton setTitle:@"Audio: Muted" forState:UIControlStateNormal];
+        self.toggleAudioButton.backgroundColor = [UIColor colorWithRed:0.20 green:0.25 blue:0.33 alpha:1.0];
+        [self.audioStreamer stop];
+    }
+}
+
 - (void)togglePreview {
     self.previewPlaying = !self.previewPlaying;
     if (self.previewPlaying) {
-        [self.togglePreviewButton setTitle:@"Pause Live Preview" forState:UIControlStateNormal];
+        [self.togglePreviewButton setTitle:@"Pause Video" forState:UIControlStateNormal];
         __weak typeof(self) weakSelf = self;
         [self.streamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.mjpeg"] onFrame:^(UIImage *image) {
             weakSelf.previewImageView.image = image;
         }];
     } else {
-        [self.togglePreviewButton setTitle:@"Resume Live Preview" forState:UIControlStateNormal];
+        [self.togglePreviewButton setTitle:@"Resume Video" forState:UIControlStateNormal];
         [self.streamer stop];
     }
 }
@@ -331,25 +544,38 @@
             return;
         }
         NSDictionary *caps = [json[@"capabilities"] isKindOfClass:[NSDictionary class]] ? json[@"capabilities"] : nil;
+        NSDictionary *bdev = [json[@"browserDevices"] isKindOfClass:[NSDictionary class]] ? json[@"browserDevices"] : nil;
+        if (caps) weakSelf.cachedCaps = caps;
+        if (bdev) weakSelf.cachedBrowserDevices = bdev;
+
         if (caps && !weakSelf.driveInitialized) {
             weakSelf.driveInitialized = YES;
+            NSString *osName = [caps[@"hostOs"] isKindOfClass:[NSString class]] ? caps[@"hostOs"] : @"linux";
+            weakSelf.hostOs = osName;
             NSArray *drives = [caps[@"opticalDrives"] isKindOfClass:[NSArray class]] ? caps[@"opticalDrives"] : nil;
             if (drives.count > 0 && [drives[0][@"device"] isKindOfClass:[NSString class]]) {
                 weakSelf.driveField.text = drives[0][@"device"];
             } else {
-                NSString *osName = [caps[@"hostOs"] isKindOfClass:[NSString class]] ? caps[@"hostOs"] : @"linux";
                 if ([osName isEqualToString:@"win32"]) weakSelf.driveField.text = @"D:";
                 else if ([osName isEqualToString:@"darwin"]) weakSelf.driveField.text = @"drutil:1";
             }
+        }
+
+        if (caps && !weakSelf.devicesInitialized) {
+            weakSelf.devicesInitialized = YES;
             NSArray *vids = [caps[@"linuxVideoDevices"] isKindOfClass:[NSArray class]] ? caps[@"linuxVideoDevices"] : nil;
             if (vids.count > 0 && [vids[0][@"device"] isKindOfClass:[NSString class]]) {
-                weakSelf.defaultVideoNode = vids[0][@"device"];
+                weakSelf.selectedDirectVideoId = vids[0][@"device"];
+                NSString *vName = [vids[0][@"name"] isKindOfClass:[NSString class]] ? vids[0][@"name"] : weakSelf.selectedDirectVideoId;
+                weakSelf.selectedDirectVideoLabel = [NSString stringWithFormat:@"%@ (%@)", vName, weakSelf.selectedDirectVideoId];
             }
             NSArray *auds = [caps[@"linuxAudioDevices"] isKindOfClass:[NSArray class]] ? caps[@"linuxAudioDevices"] : nil;
             if (auds.count > 0) {
-                weakSelf.defaultAudioId = [auds[0][@"id"] isKindOfClass:[NSString class]] ? auds[0][@"id"] : @"";
-                weakSelf.defaultAudioBackend = [auds[0][@"backend"] isKindOfClass:[NSString class]] ? auds[0][@"backend"] : @"pulse";
+                weakSelf.selectedDirectAudioId = [auds[0][@"id"] isKindOfClass:[NSString class]] ? auds[0][@"id"] : @"";
+                weakSelf.selectedDirectAudioBackend = [auds[0][@"backend"] isKindOfClass:[NSString class]] ? auds[0][@"backend"] : @"pulse";
+                weakSelf.selectedDirectAudioLabel = [auds[0][@"label"] isKindOfClass:[NSString class]] ? auds[0][@"label"] : weakSelf.selectedDirectAudioId;
             }
+            [weakSelf updateDeviceButtonTitles];
         }
 
         NSDictionary *job = [json[@"jobState"] isKindOfClass:[NSDictionary class]] ? json[@"jobState"] : @{};
@@ -371,13 +597,14 @@
 }
 
 - (NSDictionary *)buildPayloadDict {
+    BOOL isBrowser = (self.engineSegment.selectedSegmentIndex == 1);
     NSInteger durMins = MAX(1, [self.durationField.text integerValue] ?: 120);
     NSString *std = self.standardSegment.selectedSegmentIndex == 1 ? @"pal" : @"ntsc";
     NSInteger qIdx = self.qualitySegment.selectedSegmentIndex;
     NSString *qMode = qIdx == 1 ? @"lock-235" : (qIdx == 2 ? @"fixed-2500" : @"adaptive-235");
 
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"captureEngine": @"linux-v4l2",
+        @"captureEngine": isBrowser ? @"browser-stream" : @"linux-v4l2",
         @"drive": self.driveField.text ?: @"/dev/sr0",
         @"volumeLabel": self.labelField.text ?: @"REMOTE_RECORDING",
         @"tvStandard": std,
@@ -385,12 +612,18 @@
         @"formatMode": @"quick",
         @"qualityMode": qMode,
         @"durationSeconds": @(durMins * 60),
-        @"linuxVideoDevice": self.defaultVideoNode ?: @"/dev/video0",
-        @"linuxAudioBackend": self.defaultAudioBackend ?: @"pulse",
         @"cpuProfile": @"standard"
     }];
-    if (self.defaultAudioId.length > 0) {
-        d[@"linuxAudioDevice"] = self.defaultAudioId;
+
+    if (isBrowser) {
+        if (self.selectedBrowserVideoId.length > 0) d[@"browserVideoDeviceId"] = self.selectedBrowserVideoId;
+        if (self.selectedBrowserAudioId.length > 0) d[@"browserAudioDeviceId"] = self.selectedBrowserAudioId;
+    } else {
+        d[@"linuxVideoDevice"] = self.selectedDirectVideoId ?: @"/dev/video0";
+        d[@"linuxAudioBackend"] = self.selectedDirectAudioBackend ?: @"pulse";
+        if (self.selectedDirectAudioId.length > 0) {
+            d[@"linuxAudioDevice"] = self.selectedDirectAudioId;
+        }
     }
     return d;
 }

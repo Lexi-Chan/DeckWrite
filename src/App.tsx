@@ -113,6 +113,7 @@ export function App() {
   const [history, setHistory] = useState<CompletedJobRecord[]>([]);
   const [schedules, setSchedules] = useState<ScheduledRecording[]>([]);
   const [remotePreviewRequested, setRemotePreviewRequested] = useState(false);
+  const [remoteAudioRequested, setRemoteAudioRequested] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
@@ -194,6 +195,23 @@ export function App() {
       }
       if (auds.length > 0 && !selectedBrowserAudioId) {
         setSelectedBrowserAudioId(auds[0].deviceId);
+      }
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'browser-devices',
+            data: {
+              videoDevices: vids.map((d, i) => ({
+                deviceId: d.deviceId,
+                label: d.label || `Video Input ${i + 1}`,
+              })),
+              audioDevices: auds.map((d, i) => ({
+                deviceId: d.deviceId,
+                label: d.label || `Audio Input ${i + 1}`,
+              })),
+            },
+          })
+        );
       }
     } catch {
       // ignore
@@ -290,6 +308,10 @@ export function App() {
         ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
 
+        ws.onopen = () => {
+          void enumerateBrowserDevices();
+        };
+
         ws.onmessage = (evt) => {
           if (typeof evt.data === 'string') {
             try {
@@ -305,6 +327,8 @@ export function App() {
                 setSchedules(msg.data as ScheduledRecording[]);
               } else if (msg.type === 'remote-preview-requested') {
                 setRemotePreviewRequested(Boolean(msg.data));
+              } else if (msg.type === 'remote-audio-requested') {
+                setRemoteAudioRequested(Boolean(msg.data));
               }
             } catch {
               // ignore
@@ -480,7 +504,12 @@ export function App() {
       jobState.phase === 'recording' &&
       prevPhase !== 'recording'
     ) {
-      if (mediaStream && (!recorderRef.current || recorderRef.current.state === 'inactive')) {
+      if (!mediaStream) {
+        void startBrowserPreview(
+          jobState.browserVideoDeviceId,
+          jobState.browserAudioDeviceId
+        );
+      } else if (!recorderRef.current || recorderRef.current.state === 'inactive') {
         const mimeType = pickSupportedRecorderMime();
         try {
           const sourceVideoBps = Math.max(
@@ -666,6 +695,19 @@ export function App() {
     packet[1] = 0x57; // 'W'
     packet[2] = 0x52; // 'R'
     packet[3] = 0x4a; // 'J'
+    packet.set(src, 4);
+    ws.send(packet.buffer);
+  }, []);
+
+  const handleRemoteAudioFrame = useCallback((pcmBytes: ArrayBuffer) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const src = new Uint8Array(pcmBytes);
+    const packet = new Uint8Array(4 + src.length);
+    packet[0] = 0x44; // 'D'
+    packet[1] = 0x57; // 'W'
+    packet[2] = 0x52; // 'R'
+    packet[3] = 0x41; // 'A'
     packet.set(src, 4);
     ws.send(packet.buffer);
   }, []);
@@ -902,6 +944,8 @@ export function App() {
                 selectedAudioLabel={selectedAudioLabel}
                 remotePreviewRequested={remotePreviewRequested}
                 onRemotePreviewFrame={handleRemotePreviewFrame}
+                remoteAudioRequested={remoteAudioRequested}
+                onRemoteAudioFrame={handleRemoteAudioFrame}
               />
 
               <PipelineStrip
@@ -1569,6 +1613,10 @@ export function App() {
             defaultCaptureEngine={captureEngine}
             defaultLinuxVideo={selectedLinuxVideo}
             defaultLinuxAudio={selectedLinuxAudio}
+            browserVideoDevices={browserVideoDevices}
+            browserAudioDevices={browserAudioDevices}
+            defaultBrowserVideoId={selectedBrowserVideoId}
+            defaultBrowserAudioId={selectedBrowserAudioId}
             onSchedulesUpdated={setSchedules}
           />
         )}

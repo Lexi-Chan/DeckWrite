@@ -9,6 +9,11 @@ typedef void (^DWFrameCallback)(UIImage *image);
 - (void)stop;
 @end
 
+@interface DWAudioStreamer : NSObject
+- (void)startWithUrlString:(NSString *)urlString;
+- (void)stop;
+@end
+
 @interface DWDeckClient : NSObject
 + (void)getRemoteInfo:(NSString *)baseUrl completion:(DWJsonCompletion)completion;
 + (void)sendSoapAction:(NSString *)baseUrl

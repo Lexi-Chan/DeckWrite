@@ -1,4 +1,6 @@
 #import "DWDeckClient.h"
+@import AudioToolbox;
+@import AVFoundation;
 
 @interface DWMjpegStreamer () <NSURLSessionDataDelegate>
 @property (nonatomic, copy) NSString *urlString;
@@ -93,6 +95,190 @@
     self.session = nil;
     self.task = nil;
     self.buffer.length = 0;
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakSelf.active) {
+            [weakSelf openConnection];
+        }
+    });
+}
+
+@end
+
+static const UInt32 DWPcmBufferBytes = 4096;
+static const int DWPcmBufferCount = 4;
+
+@interface DWAudioStreamer () <NSURLSessionDataDelegate> {
+    AudioQueueRef _queue;
+}
+@property (nonatomic, copy) NSString *urlString;
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSURLSessionDataTask *task;
+@property (nonatomic, strong) NSMutableData *pcmBuffer;
+@property (nonatomic, strong) NSMutableArray *freeBuffers;
+@property (nonatomic, strong) NSObject *audioLock;
+@property (nonatomic, assign) BOOL active;
+@property (nonatomic, assign) BOOL queueStarted;
+- (void)handleBufferConsumed:(AudioQueueBufferRef)buffer;
+@end
+
+static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer) {
+    DWAudioStreamer *streamer = (__bridge DWAudioStreamer *)inUserData;
+    if (streamer) {
+        [streamer handleBufferConsumed:inBuffer];
+    }
+}
+
+@implementation DWAudioStreamer
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _audioLock = [[NSObject alloc] init];
+        _pcmBuffer = [NSMutableData data];
+        _freeBuffers = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [self stop];
+}
+
+- (void)startWithUrlString:(NSString *)urlString {
+    [self stop];
+    if (!urlString || urlString.length == 0) return;
+
+    self.urlString = urlString;
+    self.active = YES;
+    self.queueStarted = NO;
+
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
+    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+
+    [self setupAudioQueue];
+    [self openConnection];
+}
+
+- (void)setupAudioQueue {
+    AudioStreamBasicDescription asbd;
+    memset(&asbd, 0, sizeof(asbd));
+    asbd.mSampleRate = 22050.0;
+    asbd.mFormatID = kAudioFormatLinearPCM;
+    asbd.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    asbd.mBitsPerChannel = 16;
+    asbd.mChannelsPerFrame = 1;
+    asbd.mBytesPerFrame = 2;
+    asbd.mFramesPerPacket = 1;
+    asbd.mBytesPerPacket = 2;
+
+    @synchronized (self.audioLock) {
+        self.pcmBuffer.length = 0;
+        [self.freeBuffers removeAllObjects];
+        OSStatus status = AudioQueueNewOutput(&asbd, DWAudioQueueOutputCallback, (__bridge void *)self, NULL, NULL, 0, &_queue);
+        if (status != noErr || !_queue) {
+            _queue = NULL;
+            return;
+        }
+        for (int i = 0; i < DWPcmBufferCount; i++) {
+            AudioQueueBufferRef buf = NULL;
+            if (AudioQueueAllocateBuffer(_queue, DWPcmBufferBytes, &buf) == noErr && buf) {
+                [self.freeBuffers addObject:[NSValue valueWithPointer:buf]];
+            }
+        }
+    }
+}
+
+- (void)openConnection {
+    if (!self.active || !self.urlString) return;
+    NSURL *url = [NSURL URLWithString:self.urlString];
+    if (!url) return;
+
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    cfg.timeoutIntervalForRequest = 10.0;
+    self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
+    self.task = [self.session dataTaskWithURL:url];
+    [self.task resume];
+}
+
+- (void)stop {
+    self.active = NO;
+    [self.task cancel];
+    self.task = nil;
+    [self.session invalidateAndCancel];
+    self.session = nil;
+
+    AudioQueueRef qToDispose = NULL;
+    @synchronized (self.audioLock) {
+        qToDispose = _queue;
+        _queue = NULL;
+        self.queueStarted = NO;
+        [self.freeBuffers removeAllObjects];
+        self.pcmBuffer.length = 0;
+    }
+    if (qToDispose) {
+        AudioQueueStop(qToDispose, true);
+        AudioQueueDispose(qToDispose, true);
+    }
+}
+
+- (void)handleBufferConsumed:(AudioQueueBufferRef)buffer {
+    @synchronized (self.audioLock) {
+        if (!self.active || !_queue) return;
+        [self.freeBuffers addObject:[NSValue valueWithPointer:buffer]];
+        [self pumpLocked];
+    }
+}
+
+- (void)pumpLocked {
+    if (!self.active || !_queue) return;
+    while (self.freeBuffers.count > 0 && self.pcmBuffer.length >= 2) {
+        NSValue *val = self.freeBuffers.firstObject;
+        [self.freeBuffers removeObjectAtIndex:0];
+        AudioQueueBufferRef buf = (AudioQueueBufferRef)[val pointerValue];
+
+        NSUInteger take = MIN(self.pcmBuffer.length, (NSUInteger)DWPcmBufferBytes);
+        take = take & ~(NSUInteger)1; // Keep 16-bit sample frame alignment
+        if (take < 2) {
+            [self.freeBuffers addObject:val];
+            break;
+        }
+
+        memcpy(buf->mAudioData, self.pcmBuffer.bytes, take);
+        buf->mAudioDataByteSize = (UInt32)take;
+        [self.pcmBuffer replaceBytesInRange:NSMakeRange(0, take) withBytes:NULL length:0];
+
+        if (AudioQueueEnqueueBuffer(_queue, buf, 0, NULL) != noErr) {
+            break;
+        }
+        if (!self.queueStarted) {
+            self.queueStarted = YES;
+            AudioQueueStart(_queue, NULL);
+        }
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    if (!self.active || data.length == 0) return;
+    @synchronized (self.audioLock) {
+        if (!self.active || !_queue) return;
+        [self.pcmBuffer appendData:data];
+        // Bound latency under ~1.5s if background stalls occur
+        if (self.pcmBuffer.length > 65536) {
+            NSUInteger trim = (self.pcmBuffer.length - 16384) & ~(NSUInteger)1;
+            [self.pcmBuffer replaceBytesInRange:NSMakeRange(0, trim) withBytes:NULL length:0];
+        }
+        [self pumpLocked];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (!self.active) return;
+    [self.session invalidateAndCancel];
+    self.session = nil;
+    self.task = nil;
 
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

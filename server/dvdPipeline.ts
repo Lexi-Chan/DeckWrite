@@ -9,6 +9,7 @@ import type {
   ActiveJobState,
   AspectRatioMode,
   BinaryCheck,
+  BrowserDeviceInventory,
   CaptureEngineMode,
   CompletedJobRecord,
   CpuProfile,
@@ -922,6 +923,21 @@ export class DvdRecorderEngine extends EventEmitter {
   private lastRemoteViewerActivity = 0;
   private remoteSnapshotBusy = false;
   private remoteSamplerTimer: NodeJS.Timeout | null = null;
+  private browserDevices: BrowserDeviceInventory = {
+    videoDevices: [],
+    audioDevices: [],
+  };
+  private pcmListeners = new Set<(pcm: Buffer) => void>();
+  private mp3Listeners = new Set<(mp3: Buffer) => void>();
+  private mp3EncoderProc: ChildProcess | null = null;
+  private mp3Starting = false;
+  private v4l2AudioDecoderProc: ChildProcess | null = null;
+  private v4l2AudioStarting = false;
+  private v4l2WebmHeaderChunks: Buffer[] = [];
+  private v4l2HeaderBytes = 0;
+  private lastBrowserAudioAt = 0;
+  private lastRemoteAudioAt = 0;
+  private remoteAudioSilenceTimer: NodeJS.Timeout | null = null;
 
   constructor() {
     super();
@@ -939,6 +955,9 @@ export class DvdRecorderEngine extends EventEmitter {
     this.remoteSamplerTimer = setInterval(() => {
       void this.maybeSampleActiveRecordingFrame();
     }, 650);
+    this.remoteAudioSilenceTimer = setInterval(() => {
+      this.pumpRemoteAudioSilenceKeepalive();
+    }, 200);
   }
 
   private resolveHistoryPath(): string {
@@ -1321,6 +1340,285 @@ export class DvdRecorderEngine extends EventEmitter {
     }
   }
 
+  public setBrowserDevices(inv: BrowserDeviceInventory): void {
+    this.browserDevices = {
+      videoDevices: Array.isArray(inv?.videoDevices)
+        ? inv.videoDevices.slice(0, 32).map((d) => ({
+            deviceId: String(d.deviceId || ''),
+            label: String(d.label || 'Capture Video'),
+          }))
+        : [],
+      audioDevices: Array.isArray(inv?.audioDevices)
+        ? inv.audioDevices.slice(0, 32).map((d) => ({
+            deviceId: String(d.deviceId || ''),
+            label: String(d.label || 'Capture Audio'),
+          }))
+        : [],
+    };
+  }
+
+  public getBrowserDevices(): BrowserDeviceInventory {
+    return this.browserDevices;
+  }
+
+  public isRemoteAudioRequested(): boolean {
+    return this.pcmListeners.size > 0 || this.mp3Listeners.size > 0;
+  }
+
+  public pushRemoteAudioPcm(pcm: Buffer, fromBrowser = false): void {
+    if (!pcm || pcm.length < 2) return;
+    const now = Date.now();
+    this.lastRemoteAudioAt = now;
+    if (fromBrowser) {
+      this.lastBrowserAudioAt = now;
+    }
+    for (const listener of this.pcmListeners) {
+      try {
+        listener(pcm);
+      } catch {
+        // ignore closed client
+      }
+    }
+    if (
+      this.mp3Listeners.size > 0 &&
+      this.mp3EncoderProc &&
+      this.mp3EncoderProc.stdin &&
+      !this.mp3EncoderProc.stdin.destroyed &&
+      this.mp3EncoderProc.stdin.writable
+    ) {
+      this.mp3EncoderProc.stdin.write(pcm);
+    }
+  }
+
+  private pumpRemoteAudioSilenceKeepalive(): void {
+    if (!this.isRemoteAudioRequested()) return;
+    if (Date.now() - this.lastRemoteAudioAt < 220) return;
+    // 200ms of silent 22050Hz mono 16-bit LE PCM (8820 bytes) keeps MP3/PCM HTTP streams alive
+    const silence = Buffer.alloc(8820);
+    this.lastRemoteAudioAt = Date.now();
+    for (const listener of this.pcmListeners) {
+      try {
+        listener(silence);
+      } catch {
+        // ignore
+      }
+    }
+    if (
+      this.mp3Listeners.size > 0 &&
+      this.mp3EncoderProc &&
+      this.mp3EncoderProc.stdin &&
+      !this.mp3EncoderProc.stdin.destroyed &&
+      this.mp3EncoderProc.stdin.writable
+    ) {
+      this.mp3EncoderProc.stdin.write(silence);
+    }
+  }
+
+  private async ensureMp3Encoder(): Promise<void> {
+    if (this.mp3EncoderProc || this.mp3Starting || this.mp3Listeners.size === 0) {
+      return;
+    }
+    this.mp3Starting = true;
+    try {
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      if (this.mp3Listeners.size === 0) return;
+      const proc = spawn(
+        ffmpegBin,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          's16le',
+          '-ar',
+          '22050',
+          '-ac',
+          '1',
+          '-i',
+          'pipe:0',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '96k',
+          '-fflags',
+          '+nobuffer',
+          '-flags',
+          '+low_delay',
+          '-flush_packets',
+          '1',
+          '-f',
+          'mp3',
+          'pipe:1',
+        ],
+        { shell: false }
+      );
+      this.mp3EncoderProc = proc;
+      proc.stdout.on('data', (chunk: Buffer) => {
+        for (const listener of this.mp3Listeners) {
+          try {
+            listener(chunk);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      proc.on('error', () => {
+        if (this.mp3EncoderProc === proc) {
+          this.mp3EncoderProc = null;
+        }
+      });
+      proc.on('close', () => {
+        if (this.mp3EncoderProc === proc) {
+          this.mp3EncoderProc = null;
+        }
+        if (this.mp3Listeners.size > 0) {
+          setTimeout(() => void this.ensureMp3Encoder(), 800);
+        }
+      });
+      // Kickstart MP3 header output immediately with 100ms silence
+      if (proc.stdin && proc.stdin.writable) {
+        proc.stdin.write(Buffer.alloc(4410));
+      }
+    } catch {
+      // ignore if ffmpeg unavailable
+    } finally {
+      this.mp3Starting = false;
+    }
+  }
+
+  private stopAudioWorkersIfIdle(): void {
+    if (this.mp3Listeners.size === 0 && this.mp3EncoderProc) {
+      try {
+        this.mp3EncoderProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.mp3EncoderProc = null;
+    }
+    if (!this.isRemoteAudioRequested() && this.v4l2AudioDecoderProc) {
+      try {
+        this.v4l2AudioDecoderProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.v4l2AudioDecoderProc = null;
+    }
+  }
+
+  public addRemoteAudioPcmListener(listener: (pcm: Buffer) => void): () => void {
+    const wasRequested = this.isRemoteAudioRequested();
+    this.pcmListeners.add(listener);
+    if (!wasRequested) {
+      this.emit('remote-audio-change', true);
+    }
+    return () => {
+      this.pcmListeners.delete(listener);
+      this.stopAudioWorkersIfIdle();
+      this.emit('remote-audio-change', this.isRemoteAudioRequested());
+    };
+  }
+
+  public addRemoteAudioMp3Listener(listener: (mp3: Buffer) => void): () => void {
+    const wasRequested = this.isRemoteAudioRequested();
+    this.mp3Listeners.add(listener);
+    void this.ensureMp3Encoder();
+    if (!wasRequested) {
+      this.emit('remote-audio-change', true);
+    }
+    return () => {
+      this.mp3Listeners.delete(listener);
+      this.stopAudioWorkersIfIdle();
+      this.emit('remote-audio-change', this.isRemoteAudioRequested());
+    };
+  }
+
+  private resetV4l2AudioTap(): void {
+    this.v4l2WebmHeaderChunks = [];
+    this.v4l2HeaderBytes = 0;
+    if (this.v4l2AudioDecoderProc) {
+      try {
+        this.v4l2AudioDecoderProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.v4l2AudioDecoderProc = null;
+    }
+  }
+
+  private async ensureV4l2AudioTap(): Promise<void> {
+    if (this.v4l2AudioDecoderProc || this.v4l2AudioStarting) return;
+    if (!this.isRemoteAudioRequested()) return;
+    if (this.v4l2WebmHeaderChunks.length === 0) return;
+
+    this.v4l2AudioStarting = true;
+    try {
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      if (!this.isRemoteAudioRequested()) return;
+      const proc = spawn(
+        ffmpegBin,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'webm',
+          '-i',
+          'pipe:0',
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '22050',
+          '-f',
+          's16le',
+          'pipe:1',
+        ],
+        { shell: false }
+      );
+      this.v4l2AudioDecoderProc = proc;
+      if (proc.stdin && proc.stdin.writable && this.v4l2WebmHeaderChunks.length > 0) {
+        proc.stdin.write(Buffer.concat(this.v4l2WebmHeaderChunks));
+      }
+      proc.stdout.on('data', (pcm: Buffer) => {
+        this.pushRemoteAudioPcm(pcm, false);
+      });
+      proc.on('error', () => {
+        if (this.v4l2AudioDecoderProc === proc) {
+          this.v4l2AudioDecoderProc = null;
+        }
+      });
+      proc.on('close', () => {
+        if (this.v4l2AudioDecoderProc === proc) {
+          this.v4l2AudioDecoderProc = null;
+        }
+      });
+    } catch {
+      // ignore
+    } finally {
+      this.v4l2AudioStarting = false;
+    }
+  }
+
+  private feedV4l2AudioTap(webmChunk: Buffer): void {
+    if (this.v4l2HeaderBytes < 16384) {
+      this.v4l2WebmHeaderChunks.push(webmChunk);
+      this.v4l2HeaderBytes += webmChunk.length;
+    }
+    if (!this.isRemoteAudioRequested()) return;
+    if (Date.now() - this.lastBrowserAudioAt < 1500) return;
+
+    if (
+      this.v4l2AudioDecoderProc &&
+      this.v4l2AudioDecoderProc.stdin &&
+      !this.v4l2AudioDecoderProc.stdin.destroyed &&
+      this.v4l2AudioDecoderProc.stdin.writable
+    ) {
+      this.v4l2AudioDecoderProc.stdin.write(webmChunk);
+    } else if (!this.v4l2AudioStarting) {
+      void this.ensureV4l2AudioTap();
+    }
+  }
+
   public async startStandbyV4l2Preview(
     videoDevice: string,
     audioDevice?: string,
@@ -1377,12 +1675,14 @@ export class DvdRecorderEngine extends EventEmitter {
     args.push('-f', 'webm', 'pipe:1');
 
     const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+    this.resetV4l2AudioTap();
     const proc = spawn(ffmpegBin, args, { shell: false });
     this.previewProcess = proc;
     proc.stdout.on('data', (chunk: Buffer) => {
       for (const listener of this.v4l2StreamClients) {
         listener(chunk);
       }
+      this.feedV4l2AudioTap(chunk);
     });
     proc.stderr.on('data', (d: Buffer) => {
       const line = d.toString('utf8').trim();
@@ -1394,6 +1694,7 @@ export class DvdRecorderEngine extends EventEmitter {
       if (this.previewProcess === proc) {
         this.previewProcess = null;
       }
+      this.resetV4l2AudioTap();
     });
   }
 
@@ -1538,6 +1839,8 @@ foreach ($id in $dm) {
       qualityMode,
       videoBitrateKbps: plan.videoBitrateKbps,
       audioBitrateKbps: plan.audioBitrateKbps,
+      browserVideoDeviceId: payload.browserVideoDeviceId,
+      browserAudioDeviceId: payload.browserAudioDeviceId,
       durationSeconds,
       elapsedSeconds: 0,
       remainingSeconds: durationSeconds,
@@ -2205,10 +2508,12 @@ if (-not $found) { Write-Error "Optical drive $target not found"; exit 1 }
       }, 1000);
 
       if (opts.captureEngine === 'linux-v4l2') {
+        this.resetV4l2AudioTap();
         proc.stdout.on('data', (chunk: Buffer) => {
           for (const listener of this.v4l2StreamClients) {
             listener(chunk);
           }
+          this.feedV4l2AudioTap(chunk);
         });
       }
 

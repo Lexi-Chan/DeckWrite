@@ -113,6 +113,10 @@ async function startServer() {
     broadcastJson('remote-preview-requested', active);
   });
 
+  engine.on('remote-audio-change', (active: boolean) => {
+    broadcastJson('remote-audio-requested', active);
+  });
+
   wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ type: 'state', data: engine.getState() }));
     ws.send(JSON.stringify({ type: 'history', data: engine.getHistory() }));
@@ -126,6 +130,12 @@ async function startServer() {
       JSON.stringify({
         type: 'remote-preview-requested',
         data: engine.isRemotePreviewRequested(),
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'remote-audio-requested',
+        data: engine.isRemoteAudioRequested(),
       })
     );
 
@@ -145,7 +155,33 @@ async function startServer() {
           engine.pushRemotePreviewFrame(buf.subarray(4));
           return;
         }
+        // Magic prefix 'DWRA' = Desktop live capture 22050Hz mono s16le PCM audio for mobile remote
+        if (
+          buf.length > 8 &&
+          buf[0] === 0x44 &&
+          buf[1] === 0x57 &&
+          buf[2] === 0x52 &&
+          buf[3] === 0x41
+        ) {
+          engine.pushRemoteAudioPcm(buf.subarray(4), true);
+          return;
+        }
         engine.writeBrowserStreamChunk(buf);
+      } else {
+        try {
+          const msg = JSON.parse(data.toString('utf8')) as {
+            type?: string;
+            data?: { videoDevices?: Array<{ deviceId: string; label: string }>; audioDevices?: Array<{ deviceId: string; label: string }> };
+          };
+          if (msg.type === 'browser-devices' && msg.data) {
+            engine.setBrowserDevices({
+              videoDevices: msg.data.videoDevices || [],
+              audioDevices: msg.data.audioDevices || [],
+            });
+          }
+        } catch {
+          // ignore malformed control JSON
+        }
       }
     });
   });
@@ -266,6 +302,12 @@ async function startServer() {
           ? String(body.linuxAudioDevice)
           : undefined,
         linuxAudioBackend: parsedAudioBackend,
+        browserVideoDeviceId: body.browserVideoDeviceId
+          ? String(body.browserVideoDeviceId)
+          : undefined,
+        browserAudioDeviceId: body.browserAudioDeviceId
+          ? String(body.browserAudioDeviceId)
+          : undefined,
         browserMimeType: body.browserMimeType
           ? String(body.browserMimeType)
           : undefined,
@@ -559,6 +601,12 @@ async function startServer() {
         ? String(body.linuxAudioDevice)
         : undefined,
       linuxAudioBackend: parsedAudioBackend,
+      browserVideoDeviceId: body.browserVideoDeviceId
+        ? String(body.browserVideoDeviceId)
+        : undefined,
+      browserAudioDeviceId: body.browserAudioDeviceId
+        ? String(body.browserAudioDeviceId)
+        : undefined,
       browserMimeType: body.browserMimeType
         ? String(body.browserMimeType)
         : undefined,
@@ -768,6 +816,7 @@ async function startServer() {
           linuxVideoDevices: caps.linuxVideoDevices,
           linuxAudioDevices: caps.linuxAudioDevices,
         },
+        browserDevices: engine.getBrowserDevices(),
         schedules: engine.getScheduledRecordings(),
       });
     } catch (err) {
@@ -810,6 +859,42 @@ async function startServer() {
 
     req.on('close', () => {
       clearInterval(keepalive);
+      remove();
+    });
+  });
+
+  app.get('/api/remote/preview.pcm', (req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'audio/L16; rate=22050; channels=1',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+
+    const remove = engine.addRemoteAudioPcmListener((pcm) => {
+      if (!res.writableEnded) {
+        res.write(pcm);
+      }
+    });
+
+    req.on('close', () => {
+      remove();
+    });
+  });
+
+  app.get('/api/remote/preview.mp3', (req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+
+    const remove = engine.addRemoteAudioMp3Listener((mp3) => {
+      if (!res.writableEnded) {
+        res.write(mp3);
+      }
+    });
+
+    req.on('close', () => {
       remove();
     });
   });

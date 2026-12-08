@@ -81,6 +81,8 @@ export interface ActiveJobState {
   qualityMode: QualityMode;
   videoBitrateKbps: number;
   audioBitrateKbps: number;
+  browserVideoDeviceId?: string;
+  browserAudioDeviceId?: string;
   durationSeconds: number;
   elapsedSeconds: number;
   remainingSeconds: number;
@@ -121,8 +123,20 @@ export interface StartJobPayload {
   linuxVideoDevice?: string;
   linuxAudioDevice?: string;
   linuxAudioBackend?: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
+  browserVideoDeviceId?: string;
+  browserAudioDeviceId?: string;
   browserMimeType?: string;
   cpuProfile?: CpuProfile;
+}
+
+export interface BrowserMediaDeviceSummary {
+  deviceId: string;
+  label: string;
+}
+
+export interface BrowserDeviceInventory {
+  videoDevices: BrowserMediaDeviceSummary[];
+  audioDevices: BrowserMediaDeviceSummary[];
 }
 
 export interface ScheduledRecording {
@@ -144,10 +158,12 @@ export interface UpnpStatus {
   deviceXmlUrl: string;
   remoteWebUrl: string;
   previewMjpegUrl: string;
+  previewAudioUrl: string;
   lanUrls: string[];
   mSearchCount: number;
   notifyCount: number;
   lastError: string | null;
   activeRemoteViewers: number;
 }
+
 

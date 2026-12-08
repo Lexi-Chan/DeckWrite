@@ -30,6 +30,8 @@ interface CaptureMonitorProps {
   selectedAudioLabel: string;
   remotePreviewRequested?: boolean;
   onRemotePreviewFrame?: (jpegBytes: ArrayBuffer) => void;
+  remoteAudioRequested?: boolean;
+  onRemoteAudioFrame?: (pcmBytes: ArrayBuffer) => void;
 }
 
 function formatTimecode(totalSec: number): string {
@@ -60,12 +62,18 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
   selectedAudioLabel,
   remotePreviewRequested = false,
   onRemotePreviewFrame,
+  remoteAudioRequested = false,
+  onRemoteAudioFrame,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const vuCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
+  const remoteAudioRequestedRef = useRef(remoteAudioRequested);
+  const onRemoteAudioFrameRef = useRef(onRemoteAudioFrame);
+  remoteAudioRequestedRef.current = remoteAudioRequested;
+  onRemoteAudioFrameRef.current = onRemoteAudioFrame;
 
   const [audioMuted, setAudioMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
@@ -146,11 +154,36 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     gainNode.gain.value = audioMuted ? 0 : volume;
     gainNodeRef.current = gainNode;
 
+    // Optional zero-overhead PCM tap for remote mobile preview listeners
+    const processor = ctx.createScriptProcessor(2048, 1, 1);
+    const silentSink = ctx.createGain();
+    silentSink.gain.value = 0;
+    const targetRate = 22050;
+    const srcRate = ctx.sampleRate || 48000;
+    processor.onaudioprocess = (ev) => {
+      if (!remoteAudioRequestedRef.current || !onRemoteAudioFrameRef.current) {
+        return;
+      }
+      const input = ev.inputBuffer.getChannelData(0);
+      const ratio = srcRate / targetRate;
+      const outLen = Math.max(1, Math.floor(input.length / ratio));
+      const pcm = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const srcIdx = Math.min(input.length - 1, Math.floor(i * ratio));
+        const sample = Math.max(-1, Math.min(1, input[srcIdx]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      onRemoteAudioFrameRef.current(pcm.buffer);
+    };
+
     source.connect(splitter);
     splitter.connect(analyserL, 0);
     splitter.connect(analyserR, audioTracks[0].getSettings().channelCount === 1 ? 0 : 1);
     source.connect(gainNode);
     gainNode.connect(ctx.destination);
+    source.connect(processor);
+    processor.connect(silentSink);
+    silentSink.connect(ctx.destination);
 
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
@@ -212,6 +245,13 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      processor.onaudioprocess = null;
+      try {
+        processor.disconnect();
+        silentSink.disconnect();
+      } catch {
+        // ignore
+      }
       gainNodeRef.current = null;
       audioCtxRef.current = null;
       void ctx.close().catch(() => {});

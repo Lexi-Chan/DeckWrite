@@ -218,6 +218,7 @@ export class UpnpService {
       deviceXmlUrl: `http://${primaryIp}:${this.httpPort}/upnp/device.xml`,
       remoteWebUrl: `http://${primaryIp}:${this.httpPort}/remote`,
       previewMjpegUrl: `http://${primaryIp}:${this.httpPort}/api/remote/preview.mjpeg`,
+      previewAudioUrl: `http://${primaryIp}:${this.httpPort}/api/remote/preview.mp3`,
       lanUrls,
       mSearchCount: this.mSearchCount,
       notifyCount: this.notifyCount,
@@ -372,6 +373,8 @@ export class UpnpService {
     <deckwrite:remoteWebUrl>${escapeXml(`${baseUrl}/remote`)}</deckwrite:remoteWebUrl>
     <deckwrite:previewMjpegPath>/api/remote/preview.mjpeg</deckwrite:previewMjpegPath>
     <deckwrite:previewJpegPath>/api/remote/preview.jpg</deckwrite:previewJpegPath>
+    <deckwrite:previewAudioPath>/api/remote/preview.mp3</deckwrite:previewAudioPath>
+    <deckwrite:previewPcmPath>/api/remote/preview.pcm</deckwrite:previewPcmPath>
     <serviceList>
       <service>
         <serviceType>${SERVICE_TYPE}</serviceType>

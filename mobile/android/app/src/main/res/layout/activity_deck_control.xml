@@ -55,13 +55,25 @@
                     android:textStyle="bold" />
 
                 <Button
+                    android:id="@+id/btnToggleAudio"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="6dp"
+                    android:background="#047857"
+                    android:paddingLeft="10dp"
+                    android:paddingRight="10dp"
+                    android:text="Audio: On"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
                     android:id="@+id/btnTogglePreview"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:background="#1F2430"
                     android:paddingLeft="10dp"
                     android:paddingRight="10dp"
-                    android:text="Pause Preview"
+                    android:text="Pause Video"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -187,6 +199,45 @@
                 android:textColor="#94A3B8"
                 android:textSize="11sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Capture Engine:"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spnCaptureEngine"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Video Capture Device:"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spnVideoDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Audio Capture Device:"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spnAudioDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
 
             <TextView
                 android:layout_width="match_parent"

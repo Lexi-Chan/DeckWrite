@@ -40,6 +40,10 @@ interface UpnpRemoteViewProps {
   defaultCaptureEngine: CaptureEngineMode;
   defaultLinuxVideo: string;
   defaultLinuxAudio: string;
+  browserVideoDevices: MediaDeviceInfo[];
+  browserAudioDevices: MediaDeviceInfo[];
+  defaultBrowserVideoId: string;
+  defaultBrowserAudioId: string;
   onSchedulesUpdated: (schedules: ScheduledRecording[]) => void;
 }
 
@@ -69,6 +73,10 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   defaultCaptureEngine,
   defaultLinuxVideo,
   defaultLinuxAudio,
+  browserVideoDevices,
+  browserAudioDevices,
+  defaultBrowserVideoId,
+  defaultBrowserAudioId,
   onSchedulesUpdated,
 }) => {
   const [upnp, setUpnp] = useState<UpnpStatus | null>(null);
@@ -78,13 +86,19 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   const [androidInfo, setAndroidInfo] = useState<PackageInfo | null>(null);
   const [iosInfo, setIosInfo] = useState<PackageInfo | null>(null);
 
-  // Schedule form state
+  // Schedule form state (explicitly asks for Video & Audio capture devices)
   const [scheduleMode, setScheduleMode] = useState<'delay' | 'exact'>('delay');
   const [delayMinutes, setDelayMinutes] = useState(15);
   const [exactDatetime, setExactDatetime] = useState(defaultLocalDatetimeValue);
   const [durationMinutes, setDurationMinutes] = useState(120);
   const [volumeLabel, setVolumeLabel] = useState('FIOS_SCHEDULED');
   const [drive, setDrive] = useState(defaultDrive);
+  const [captureEngine, setCaptureEngine] =
+    useState<CaptureEngineMode>(defaultCaptureEngine);
+  const [linuxVideo, setLinuxVideo] = useState(defaultLinuxVideo);
+  const [linuxAudio, setLinuxAudio] = useState(defaultLinuxAudio);
+  const [browserVideoId, setBrowserVideoId] = useState(defaultBrowserVideoId);
+  const [browserAudioId, setBrowserAudioId] = useState(defaultBrowserAudioId);
   const [tvStandard, setTvStandard] = useState<TvStandard>(defaultTvStandard);
   const [qualityMode, setQualityMode] = useState<QualityMode>(defaultQualityMode);
   const [scheduling, setScheduling] = useState(false);
@@ -93,6 +107,20 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   useEffect(() => {
     setDrive(defaultDrive);
   }, [defaultDrive]);
+
+  useEffect(() => {
+    if (defaultLinuxVideo) setLinuxVideo((prev) => prev || defaultLinuxVideo);
+    if (defaultLinuxAudio) setLinuxAudio((prev) => prev || defaultLinuxAudio);
+  }, [defaultLinuxVideo, defaultLinuxAudio]);
+
+  useEffect(() => {
+    if (defaultBrowserVideoId) {
+      setBrowserVideoId((prev) => prev || defaultBrowserVideoId);
+    }
+    if (defaultBrowserAudioId) {
+      setBrowserAudioId((prev) => prev || defaultBrowserAudioId);
+    }
+  }, [defaultBrowserVideoId, defaultBrowserAudioId]);
 
   const loadRemoteData = useCallback(async () => {
     try {
@@ -174,8 +202,8 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
     setSchedError(null);
     setScheduling(true);
     try {
-      const [audioBackendRaw, audioId] = defaultLinuxAudio
-        ? defaultLinuxAudio.split('|')
+      const [audioBackendRaw, audioId] = linuxAudio
+        ? linuxAudio.split('|')
         : ['', ''];
       const audioBackend =
         audioBackendRaw === 'alsa' ||
@@ -185,7 +213,9 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
           : 'pulse';
 
       const scheduledAt =
-        scheduleMode === 'exact' ? new Date(exactDatetime).toISOString() : undefined;
+        scheduleMode === 'exact'
+          ? new Date(exactDatetime).toISOString()
+          : undefined;
 
       const res = await fetch('/api/schedule', {
         method: 'POST',
@@ -194,11 +224,7 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
           scheduledAt,
           delayMinutes: scheduleMode === 'delay' ? delayMinutes : undefined,
           payload: {
-            captureEngine:
-              defaultCaptureEngine === 'linux-v4l2' ||
-              (capabilities?.linuxVideoDevices.length ?? 0) > 0
-                ? 'linux-v4l2'
-                : 'browser-stream',
+            captureEngine,
             drive,
             volumeLabel,
             tvStandard,
@@ -207,9 +233,20 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
             qualityMode,
             durationSeconds: Math.max(10, durationMinutes * 60),
             linuxVideoDevice:
-              defaultLinuxVideo || capabilities?.linuxVideoDevices[0]?.device,
-            linuxAudioDevice: audioId || undefined,
+              captureEngine === 'linux-v4l2'
+                ? linuxVideo || capabilities?.linuxVideoDevices[0]?.device
+                : undefined,
+            linuxAudioDevice:
+              captureEngine === 'linux-v4l2' && audioId ? audioId : undefined,
             linuxAudioBackend: audioBackend,
+            browserVideoDeviceId:
+              captureEngine === 'browser-stream'
+                ? browserVideoId || undefined
+                : undefined,
+            browserAudioDeviceId:
+              captureEngine === 'browser-stream'
+                ? browserAudioId || undefined
+                : undefined,
           },
         }),
       });
@@ -242,6 +279,14 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
     }
   };
 
+  const hostOs = capabilities?.hostOs ?? 'linux';
+  const directEngineLabel =
+    hostOs === 'win32'
+      ? 'DirectShow Hardware'
+      : hostOs === 'darwin'
+      ? 'AVFoundation Hardware'
+      : 'V4L2 Hardware Direct';
+
   return (
     <div className="space-y-6">
       {/* Top Banner: UPnP Discovery & Legacy Mobile Bridge */}
@@ -255,7 +300,7 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
               </h2>
             </div>
             <p className="text-sm text-slate-400 max-w-3xl">
-              Broadcasts a standard UPnP / SSDP recorder service (port 1900 UDP) with SOAP actions, plain HTTP REST, and universal MJPEG live video preview so Android 4.4–16 and iOS 8–27 devices can discover this computer without modern browser features.
+              Broadcasts a standard UPnP / SSDP recorder service (port 1900 UDP) with SOAP actions, plain HTTP REST, live MJPEG video preview, and live audio streaming so Android 4.4–16 and iOS 8–27 devices can discover and listen/watch while discs burn.
             </p>
           </div>
 
@@ -350,7 +395,7 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
                 url: upnp?.deviceXmlUrl || `${window.location.origin}/upnp/device.xml`,
               },
               {
-                label: 'Live Capture MJPEG Stream (Preview While Burning)',
+                label: 'Live Capture MJPEG Video + MP3 Audio',
                 url:
                   upnp?.previewMjpegUrl ||
                   `${window.location.origin}/api/remote/preview.mjpeg`,
@@ -412,11 +457,11 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
               </div>
             </div>
             <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 rounded px-2 py-0.5">
-              UPnP + MJPEG
+              UPnP + A/V
             </span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Native Java Android app using MulticastLock UDP SSDP discovery + /24 subnet fallback, UPnP SOAP &amp; REST scheduling, and hardware-friendly BitmapFactory live MJPEG capture preview.
+            Native Java Android app using MulticastLock UDP SSDP discovery + /24 subnet fallback, video/audio capture device scheduling, MJPEG preview, and AudioTrack live preview audio.
           </p>
           <div className="flex items-center justify-between gap-3 pt-1">
             <span className="text-[11px] font-mono text-slate-400 truncate">
@@ -456,7 +501,7 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Complete Xcode project written in Objective-C + UIKit for iOS 8 through iOS 27 with BSD UDP SSDP discovery, NSXMLParser UPnP reader, remote recording scheduler, and live MJPEG stream viewer.
+            Complete Xcode project written in Objective-C + UIKit for iOS 8 through iOS 27 with BSD UDP SSDP discovery, video &amp; audio device scheduler, MJPEG video viewer, and AudioQueue live preview audio.
           </p>
           <div className="flex items-center justify-between gap-3 pt-1">
             <span className="text-[11px] font-mono text-slate-400 truncate">
@@ -490,6 +535,147 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
             <h3 className="font-[var(--font-display)] text-base font-semibold text-white">
               Schedule Recording
             </h3>
+          </div>
+
+          {/* Capture Engine & Video/Audio Device Selection */}
+          <div className="space-y-3 bg-[#0b0d10] border border-white/10 rounded-lg p-3.5">
+            <div>
+              <label
+                htmlFor="sched-engine"
+                className="block text-xs font-medium text-slate-300 mb-1"
+              >
+                Capture Engine
+              </label>
+              <select
+                id="sched-engine"
+                value={captureEngine}
+                onChange={(e) =>
+                  setCaptureEngine(
+                    e.target.value === 'linux-v4l2'
+                      ? 'linux-v4l2'
+                      : 'browser-stream'
+                  )
+                }
+                className="w-full bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs text-white"
+              >
+                <option value="linux-v4l2">{directEngineLabel}</option>
+                <option value="browser-stream">Browser Capture Card</option>
+              </select>
+            </div>
+
+            {captureEngine === 'linux-v4l2' ? (
+              <>
+                <div>
+                  <label
+                    htmlFor="sched-video-hw"
+                    className="block text-xs font-medium text-slate-300 mb-1"
+                  >
+                    Video Capture Device
+                  </label>
+                  <select
+                    id="sched-video-hw"
+                    value={linuxVideo}
+                    onChange={(e) => setLinuxVideo(e.target.value)}
+                    className="w-full bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white"
+                  >
+                    {(capabilities?.linuxVideoDevices.length ?? 0) === 0 ? (
+                      <option
+                        value={hostOs === 'darwin' ? '0' : '/dev/video0'}
+                      >
+                        {hostOs === 'darwin'
+                          ? '0 (Default Camera / Capture)'
+                          : '/dev/video0 (Default)'}
+                      </option>
+                    ) : (
+                      capabilities!.linuxVideoDevices.map((v) => (
+                        <option key={v.device} value={v.device}>
+                          {v.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sched-audio-hw"
+                    className="block text-xs font-medium text-slate-300 mb-1"
+                  >
+                    Audio Capture Device
+                  </label>
+                  <select
+                    id="sched-audio-hw"
+                    value={linuxAudio}
+                    onChange={(e) => setLinuxAudio(e.target.value)}
+                    className="w-full bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white"
+                  >
+                    <option value="">No Audio / Silent Track</option>
+                    {capabilities?.linuxAudioDevices.map((a) => (
+                      <option
+                        key={`${a.backend}-${a.id}`}
+                        value={`${a.backend}|${a.id}`}
+                      >
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label
+                    htmlFor="sched-video-br"
+                    className="block text-xs font-medium text-slate-300 mb-1"
+                  >
+                    Video Capture Device (Browser)
+                  </label>
+                  <select
+                    id="sched-video-br"
+                    value={browserVideoId}
+                    onChange={(e) => setBrowserVideoId(e.target.value)}
+                    className="w-full bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    {browserVideoDevices.length === 0 ? (
+                      <option value="">
+                        Default Browser Video Input (grant permission on Live Deck)
+                      </option>
+                    ) : (
+                      browserVideoDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `Video Input ${idx + 1}`}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sched-audio-br"
+                    className="block text-xs font-medium text-slate-300 mb-1"
+                  >
+                    Audio Capture Device (Browser)
+                  </label>
+                  <select
+                    id="sched-audio-br"
+                    value={browserAudioId}
+                    onChange={(e) => setBrowserAudioId(e.target.value)}
+                    className="w-full bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    {browserAudioDevices.length === 0 ? (
+                      <option value="">Default Browser Audio Input</option>
+                    ) : (
+                      browserAudioDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `Audio Input ${idx + 1}`}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-1 bg-[#0b0d10] border border-white/10 rounded-md p-0.5">
@@ -712,6 +898,15 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
                       Starts {new Date(item.scheduledAt).toLocaleString()} ·{' '}
                       {Math.round(item.payload.durationSeconds / 60)} min ·{' '}
                       {item.payload.drive} · {item.payload.tvStandard.toUpperCase()}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {item.payload.captureEngine === 'linux-v4l2'
+                        ? `Video: ${item.payload.linuxVideoDevice || 'Default'} · Audio: ${
+                            item.payload.linuxAudioDevice || 'Silent'
+                          }`
+                        : `Browser Capture · Video: ${
+                            item.payload.browserVideoDeviceId || 'Default'
+                          } · Audio: ${item.payload.browserAudioDeviceId || 'Default'}`}
                     </div>
                     {item.errorMessage && (
                       <div className="text-[11px] font-mono text-red-400">

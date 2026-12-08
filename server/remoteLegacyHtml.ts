@@ -111,15 +111,17 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 
   <div class="wrap">
     <div class="card">
-      <div class="card-title">Live Capture Preview</div>
+      <div class="card-title">Live Capture Preview (Video + Audio)</div>
       <div class="preview-box">
         <img id="previewImg" class="preview-img" src="/api/remote/preview.mjpeg" alt="Live Capture Preview">
       </div>
       <div class="row">
         <button class="btn" type="button" onclick="togglePreviewMode()">Switch MJPEG / Snapshot</button>
         <button class="btn" type="button" onclick="refreshPreviewNow()">Refresh Preview</button>
+        <button class="btn btn-amber" id="audToggleBtn" type="button" onclick="toggleAudioPreview()">Enable Audio Preview</button>
       </div>
-      <div class="status-line" id="previewHint">Streaming MJPEG (compatible with Android 4.4+ and iOS 8+).</div>
+      <audio id="audPreview" controls preload="none" style="width:100%;margin-top:8px;display:none;"></audio>
+      <div class="status-line" id="previewHint">Streaming MJPEG video · tap Enable Audio Preview for live sound (Android 4.4+ / iOS 8+).</div>
     </div>
 
     <div class="card">
@@ -142,15 +144,15 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       <select id="driveSelect" onchange="updateActionLabels()"></select>
 
       <label class="label" for="engineSelect">Capture Engine</label>
-      <select id="engineSelect">
+      <select id="engineSelect" onchange="onEngineChanged()">
         <option value="linux-v4l2">Direct Hardware Capture (V4L2 / AVFoundation / DirectShow)</option>
         <option value="browser-stream">Desktop Browser Capture Card</option>
       </select>
 
-      <label class="label" for="videoSelect">Direct Video Device</label>
+      <label class="label" id="videoLabel" for="videoSelect">Video Capture Device</label>
       <select id="videoSelect"></select>
 
-      <label class="label" for="audioSelect">Direct Audio Input</label>
+      <label class="label" id="audioLabel" for="audioSelect">Audio Capture Device</label>
       <select id="audioSelect"></select>
 
       <label class="label" for="labelInput">DVD Volume Label</label>
@@ -207,8 +209,11 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 (function () {
   var preFormattedDrives = [];
   var useSnapshotMode = false;
+  var audioPlaying = false;
   var snapshotTimer = null;
-  var lastBusy = false;
+  var lastCapsKey = '';
+  var cachedCaps = null;
+  var cachedBrowserDevices = null;
 
   function byId(id) { return document.getElementById(id); }
 
@@ -220,6 +225,15 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
     var m = Math.floor((sec % 3600) / 60);
     var s = sec % 60;
     return pad2(h) + ':' + pad2(m) + ':' + pad2(s);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function xhrJson(method, url, body, cb) {
@@ -241,7 +255,7 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 
   function setMessage(text, isErr) {
     var box = byId('msgBox');
-    box.innerHTML = text ? '<div class="' + (isErr ? 'err' : 'ok') + '">' + text + '</div>' : '';
+    box.innerHTML = text ? '<div class="' + (isErr ? 'err' : 'ok') + '">' + escapeHtml(text) + '</div>' : '';
   }
 
   function populateSelect(el, items, fallbackLabel, fallbackVal) {
@@ -260,8 +274,72 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       opt.text = items[i].label;
       el.appendChild(opt);
     }
-    if (prev) el.value = prev;
+    if (prev) {
+      for (var j = 0; j < el.options.length; j++) {
+        if (el.options[j].value === prev) {
+          el.value = prev;
+          break;
+        }
+      }
+    }
   }
+
+  function rebuildDeviceSelects(forceReset) {
+    var caps = cachedCaps;
+    var bdev = cachedBrowserDevices;
+    var eng = byId('engineSelect').value;
+
+    if (forceReset) {
+      byId('videoSelect').value = '';
+      byId('audioSelect').value = '';
+    }
+
+    if (eng === 'browser-stream') {
+      byId('videoLabel').innerHTML = 'Browser Video Capture Device';
+      byId('audioLabel').innerHTML = 'Browser Audio Capture Device';
+      var bVids = [];
+      var bv = (bdev && bdev.videoDevices) ? bdev.videoDevices : [];
+      for (var i = 0; i < bv.length; i++) {
+        bVids.push({ value: bv[i].deviceId, label: bv[i].label || ('Camera ' + (i + 1)) });
+      }
+      populateSelect(byId('videoSelect'), bVids, 'Default Browser Video Device', '');
+
+      var bAuds = [{ value: '', label: 'Default / Silent Browser Audio' }];
+      var ba = (bdev && bdev.audioDevices) ? bdev.audioDevices : [];
+      for (var j = 0; j < ba.length; j++) {
+        bAuds.push({ value: ba[j].deviceId, label: ba[j].label || ('Audio Input ' + (j + 1)) });
+      }
+      populateSelect(byId('audioSelect'), bAuds, 'Default / Silent Browser Audio', '');
+      return;
+    }
+
+    byId('videoLabel').innerHTML = 'Direct Video Capture Device';
+    byId('audioLabel').innerHTML = 'Direct Audio Capture Device';
+
+    var vids = [];
+    var lv = (caps && caps.linuxVideoDevices) ? caps.linuxVideoDevices : [];
+    for (var v = 0; v < lv.length; v++) {
+      vids.push({ value: lv[v].device, label: lv[v].name + ' (' + lv[v].device + ')' });
+    }
+    var fallbackVid = (caps && caps.hostOs === 'darwin') ? '0' : '/dev/video0';
+    var fallbackVidLbl = (caps && caps.hostOs === 'darwin') ? '0 (Default Camera)' : '/dev/video0';
+    populateSelect(byId('videoSelect'), vids, fallbackVidLbl, fallbackVid);
+
+    var auds = [{ value: '', label: 'No Audio / Silent' }];
+    var la = (caps && caps.linuxAudioDevices) ? caps.linuxAudioDevices : [];
+    for (var a = 0; a < la.length; a++) {
+      var au = la[a];
+      auds.push({ value: au.backend + '|' + au.id, label: au.label });
+    }
+    populateSelect(byId('audioSelect'), auds, 'No Audio / Silent', '');
+    if (!forceReset && !byId('audioSelect').value && la.length > 0) {
+      byId('audioSelect').value = la[0].backend + '|' + la[0].id;
+    }
+  }
+
+  window.onEngineChanged = function () {
+    rebuildDeviceSelects(true);
+  };
 
   window.updateActionLabels = function () {
     var drive = byId('driveSelect').value;
@@ -283,6 +361,23 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 
   byId('delaySelect').onchange = window.updateActionLabels;
 
+  function makeCapsKey(caps, bdev) {
+    var parts = [];
+    if (caps) {
+      parts.push(caps.hostOs || '');
+      var dr = caps.opticalDrives || [];
+      for (var i = 0; i < dr.length; i++) parts.push('d:' + dr[i].device);
+      var lv = caps.linuxVideoDevices || [];
+      for (var v = 0; v < lv.length; v++) parts.push('v:' + lv[v].device);
+      var la = caps.linuxAudioDevices || [];
+      for (var a = 0; a < la.length; a++) parts.push('a:' + la[a].backend + ':' + la[a].id);
+    }
+    if (bdev) {
+      parts.push('b:' + (bdev.updatedAt || ''));
+    }
+    return parts.join(';');
+  }
+
   function renderSchedules(list) {
     var el = byId('scheduleList');
     if (!list || list.length === 0) {
@@ -293,45 +388,53 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
       var when = new Date(item.scheduledAt).toLocaleTimeString();
+      var p = item.payload || {};
+      var vidDesc = p.captureEngine === 'browser-stream'
+        ? (p.browserVideoDeviceId || 'Default Browser Video')
+        : (p.linuxVideoDevice || 'Default Video');
+      var audDesc = p.captureEngine === 'browser-stream'
+        ? (p.browserAudioDeviceId || 'Default Browser Audio')
+        : (p.linuxAudioDevice ? ((p.linuxAudioBackend || 'pulse') + ':' + p.linuxAudioDevice) : 'Silent');
       html += '<div class="sched-item">' +
-        '<div><strong>' + item.payload.volumeLabel + '</strong> (' + item.status.toUpperCase() + ') at ' + when + '</div>' +
-        '<div>Drive: ' + item.payload.drive + ' · ' + Math.round(item.payload.durationSeconds / 60) + 'm · ' + item.payload.videoBitrateKbps + 'k</div>';
+        '<div><strong>' + escapeHtml(p.volumeLabel || 'DVD') + '</strong> (' + escapeHtml((item.status || '').toUpperCase()) + ') at ' + escapeHtml(when) + '</div>' +
+        '<div>Drive: ' + escapeHtml(p.drive || '') + ' · ' + Math.round((p.durationSeconds || 7200) / 60) + 'm · ' + (p.videoBitrateKbps || 2500) + 'k</div>' +
+        '<div>Video: ' + escapeHtml(vidDesc) + ' · Audio: ' + escapeHtml(audDesc) + '</div>';
       if (item.status === 'pending') {
-        html += '<div style="margin-top:4px;"><button class="btn" type="button" onclick="cancelSchedule(\\'' + item.id + '\\')">Cancel</button></div>';
+        html += '<div style="margin-top:4px;"><button class="btn" type="button" onclick="cancelSchedule(\\'' + escapeHtml(item.id) + '\\')">Cancel</button></div>';
       }
       html += '</div>';
     }
     el.innerHTML = html;
   }
 
-  function applyState(st, caps, schedules) {
+  function applyState(st, caps, schedules, bdev) {
+    cachedCaps = caps || cachedCaps;
+    cachedBrowserDevices = bdev || cachedBrowserDevices;
+
     if (caps) {
-      byId('hostLabel').innerHTML = (caps.hostname || 'DeckWrite') + ' (' + (caps.hostOs || 'linux') + ') · UPnP Remote';
-      var drives = [];
-      for (var i = 0; i < (caps.opticalDrives || []).length; i++) {
-        var d = caps.opticalDrives[i];
-        drives.push({ value: d.device, label: d.device + ' - ' + d.model });
+      byId('hostLabel').innerHTML = escapeHtml(caps.hostname || 'DeckWrite') + ' (' + escapeHtml(caps.hostOs || 'linux') + ') · UPnP Remote';
+      var nextKey = makeCapsKey(caps, cachedBrowserDevices);
+      if (nextKey !== lastCapsKey) {
+        lastCapsKey = nextKey;
+        var drives = [];
+        for (var i = 0; i < (caps.opticalDrives || []).length; i++) {
+          var d = caps.opticalDrives[i];
+          drives.push({ value: d.device, label: d.device + ' - ' + d.model });
+        }
+        populateSelect(
+          byId('driveSelect'),
+          drives,
+          caps.hostOs === 'win32' ? 'D: (Default)' : (caps.hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0'),
+          caps.hostOs === 'win32' ? 'D:' : (caps.hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0')
+        );
+        rebuildDeviceSelects(false);
       }
-      populateSelect(byId('driveSelect'), drives, caps.hostOs === 'win32' ? 'D: (Default)' : (caps.hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0'), caps.hostOs === 'win32' ? 'D:' : (caps.hostOs === 'darwin' ? 'drutil:1' : '/dev/sr0'));
-
-      var vids = [];
-      for (var v = 0; v < (caps.linuxVideoDevices || []).length; v++) {
-        vids.push({ value: caps.linuxVideoDevices[v].device, label: caps.linuxVideoDevices[v].name });
-      }
-      populateSelect(byId('videoSelect'), vids, caps.hostOs === 'darwin' ? '0 (Default Camera)' : '/dev/video0', caps.hostOs === 'darwin' ? '0' : '/dev/video0');
-
-      var auds = [{ value: '', label: 'No Audio / Silent' }];
-      for (var a = 0; a < (caps.linuxAudioDevices || []).length; a++) {
-        var au = caps.linuxAudioDevices[a];
-        auds.push({ value: au.backend + '|' + au.id, label: au.label });
-      }
-      populateSelect(byId('audioSelect'), auds, 'No Audio / Silent', '');
     }
 
     if (st) {
       preFormattedDrives = st.preFormattedDrives || [];
       var badge = byId('phaseBadge');
-      badge.innerHTML = (st.phase || 'idle').toUpperCase();
+      badge.innerHTML = escapeHtml((st.phase || 'idle').toUpperCase());
       badge.className = 'phase-badge' +
         (st.phase === 'recording' ? ' phase-recording' :
          st.phase === 'burning' ? ' phase-burning' :
@@ -353,7 +456,6 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       byId('detailText').innerHTML = info;
 
       var busy = (st.phase === 'formatting' || st.phase === 'recording' || st.phase === 'authoring' || st.phase === 'burning' || st.phase === 'cleaning');
-      lastBusy = busy;
       byId('activeActions').style.display = busy ? 'block' : 'none';
     }
 
@@ -367,10 +469,37 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
   function poll() {
     xhrJson('GET', '/api/remote/info', null, function (code, data) {
       if (code === 200 && data) {
-        applyState(data.jobState, data.capabilities, data.schedules);
+        applyState(data.jobState, data.capabilities, data.schedules, data.browserDevices);
       }
     });
   }
+
+  window.toggleAudioPreview = function () {
+    var audEl = byId('audPreview');
+    var btn = byId('audToggleBtn');
+    audioPlaying = !audioPlaying;
+    if (audioPlaying) {
+      audEl.style.display = 'block';
+      audEl.src = '/api/remote/preview.mp3?t=' + (new Date().getTime());
+      try {
+        var p = audEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(function () {});
+        }
+      } catch (e) {}
+      btn.innerHTML = 'Stop Audio Preview';
+      btn.className = 'btn btn-green';
+      byId('previewHint').innerHTML = 'Audio preview active (/api/remote/preview.mp3). Tap Stop Audio Preview to mute.';
+    } else {
+      try { audEl.pause(); } catch (e2) {}
+      audEl.removeAttribute('src');
+      try { audEl.load(); } catch (e3) {}
+      audEl.style.display = 'none';
+      btn.innerHTML = 'Enable Audio Preview';
+      btn.className = 'btn btn-amber';
+      byId('previewHint').innerHTML = 'Audio muted · MJPEG video active.';
+    }
+  };
 
   window.togglePreviewMode = function () {
     useSnapshotMode = !useSnapshotMode;
@@ -380,7 +509,7 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       snapshotTimer = setInterval(window.refreshPreviewNow, 500);
       window.refreshPreviewNow();
     } else {
-      byId('previewHint').innerHTML = 'Streaming MJPEG (compatible with Android 4.4+ and iOS 8+).';
+      byId('previewHint').innerHTML = 'Streaming MJPEG video (compatible with Android 4.4+ and iOS 8+).';
       byId('previewImg').src = '/api/remote/preview.mjpeg?t=' + (new Date().getTime());
     }
   };
@@ -396,7 +525,7 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       formatMode: 'quick'
     }, function (code, data) {
       if (code >= 200 && code < 300) {
-        setMessage('Format complete! Next start skips formatting.', false);
+        setMessage('Format complete! Next start runs Record & Burn directly.', false);
         poll();
       } else {
         setMessage((data && data.error) || 'Format failed', true);
@@ -428,22 +557,31 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
   };
 
   window.submitJob = function () {
+    var eng = byId('engineSelect').value;
+    var vidVal = byId('videoSelect').value || '';
     var audVal = byId('audioSelect').value || '';
-    var audParts = audVal.split('|');
     var delayMins = parseInt(byId('delaySelect').value, 10) || 0;
+
     var payload = {
-      captureEngine: byId('engineSelect').value,
+      captureEngine: eng,
       drive: byId('driveSelect').value,
       volumeLabel: byId('labelInput').value || 'DECKWRITE_DVD',
       tvStandard: byId('standardSelect').value,
       aspectRatio: '16:9',
       formatMode: 'quick',
       qualityMode: byId('qualitySelect').value,
-      durationSeconds: parseInt(byId('durationSelect').value, 10) || 7200,
-      linuxVideoDevice: byId('videoSelect').value,
-      linuxAudioDevice: audParts[1] || undefined,
-      linuxAudioBackend: audParts[0] || 'pulse'
+      durationSeconds: parseInt(byId('durationSelect').value, 10) || 7200
     };
+
+    if (eng === 'browser-stream') {
+      if (vidVal) payload.browserVideoDeviceId = vidVal;
+      if (audVal) payload.browserAudioDeviceId = audVal;
+    } else {
+      var audParts = audVal.split('|');
+      payload.linuxVideoDevice = vidVal;
+      payload.linuxAudioDevice = audParts[1] || undefined;
+      payload.linuxAudioBackend = audParts[0] || 'pulse';
+    }
 
     if (delayMins > 0) {
       xhrJson('POST', '/api/schedule', { delayMinutes: delayMins, payload: payload }, function (code, data) {
