@@ -31,7 +31,16 @@
           }
         }
         window.addEventListener('error', function (e) {
-          var detail = (e && (e.message || (e.filename ? 'Failed to load ' + e.filename : 'Unknown script error'))) || 'Unknown error';
+          if (!e) return;
+          var target = e.target;
+          if (target && target !== window && target.tagName) {
+            var tag = String(target.tagName).toUpperCase();
+            if (tag !== 'SCRIPT') return;
+            var src = target.src || target.getAttribute('src') || 'module script';
+            showBootError('Failed to load ' + src);
+            return;
+          }
+          var detail = e.message || (e.error && e.error.message) || (e.filename ? 'Script error in ' + e.filename : 'Script error (see browser console)');
           showBootError(detail);
         }, true);
         window.addEventListener('unhandledrejection', function (e) {

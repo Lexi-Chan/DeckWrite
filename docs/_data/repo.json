@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T20:48:44.368Z",
+  "generatedAt": "2026-12-08T21:10:27.627Z",
   "version": "1.1.0",
   "baseUrl": null,
   "gpgSigned": false,
@@ -35,8 +35,8 @@
       "depends": "nodejs (>= 18), ffmpeg, dvdauthor, dvd+rw-tools, genisoimage | xorriso, eject, v4l-utils, alsa-utils",
       "filename": "deckwrite_1.1.0_all.deb",
       "urlPath": "debian/pool/main/d/deckwrite/deckwrite_1.1.0_all.deb",
-      "size": 382480,
-      "sha256": "0aa4348bb812e834367d12ed4fa6883e1170c7e0238fbcfe1ac9634b1da6292d"
+      "size": 382472,
+      "sha256": "6941c0f6316561f33b89baeb6d2460162df4495bca6570bb7d0fd228b4d0e9fa"
     }
   ],
   "extraDownloads": []

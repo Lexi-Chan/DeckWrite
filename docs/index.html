@@ -35,7 +35,7 @@ title: DeckWrite APT & Cydia / Zebra / Sileo Repo
         <td><code>{{ pkg.package }}</code> ({{ pkg.version }})</td>
         <td><span class="dw-tag">{{ pkg.architecture }}</span></td>
         <td>{{ pkg.flavor }}</td>
-        <td><a href="{{ pkg.urlPath | relative_url }}">{{ pkg.filename }}</a></td>
+        <td><a href="{{ pkg.urlPath | prepend: '/' | relative_url }}">{{ pkg.filename }}</a></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -79,7 +79,7 @@ Components: main
         <td><code>{{ pkg.package }}</code></td>
         <td><span class="dw-tag">{{ pkg.architecture }}</span></td>
         <td>{{ pkg.version }}</td>
-        <td><a href="{{ pkg.urlPath | relative_url }}">{{ pkg.filename }}</a></td>
+        <td><a href="{{ pkg.urlPath | prepend: '/' | relative_url }}">{{ pkg.filename }}</a></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -102,7 +102,7 @@ Components: main
       <tr>
         <td><code>{{ dl.filename }}</code></td>
         <td>{{ dl.size }} bytes</td>
-        <td><a href="{{ dl.urlPath | relative_url }}">Download</a></td>
+        <td><a href="{{ dl.urlPath | prepend: '/' | relative_url }}">Download</a></td>
       </tr>
       {% endfor %}
     </tbody>

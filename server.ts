@@ -45,6 +45,7 @@ async function startServer() {
     if (
       req.path.startsWith('/upnp/') ||
       req.path.startsWith('/api/') ||
+      req.path.startsWith('/assets/') ||
       req.path === '/remote'
     ) {
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -979,10 +980,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: {
-          server,
-        },
-        hmr: process.env.DISABLE_HMR === 'true' ? false : true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
       },
       appType: 'spa',
     });

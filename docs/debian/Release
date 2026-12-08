@@ -3,27 +3,27 @@ Label: DeckWrite APT Repository
 Suite: stable
 Codename: stable
 Version: 1.1.0
-Date: Tue, 08 Dec 2026 20:48:43 +0000
+Date: Tue, 08 Dec 2026 21:10:25 +0000
 Architectures: all amd64 arm64 armhf i386
 Components: main
 Description: DeckWrite Debian APT Repository (flat fallback)
 MD5Sum:
- aaabe69164c282b07c31af3076f73ea9             1185 Packages
- 2c42a66bc9bbde2b79cb1acbda21c034              823 Packages.bz2
- e85a98390aa867e98c424dbd1613615f              778 Packages.gz
- bfc0dd010bd6f46ce74ac9b10b935a05              860 Packages.xz
+ 97953c69f9eb3fb35fa8c2491bf3b2a1             1185 Packages
+ 231c1211b7ad1d53a6baa7841d89ee4e              819 Packages.bz2
+ 148a8ba749d07941534a6f9031e65661              780 Packages.gz
+ 34b5e05ab31205c0b9e87ff978ddc6a7              864 Packages.xz
 SHA1:
- 69f71bbc50d9c58fc89332ac1d71c9223dec4aa0             1185 Packages
- 9b9dca95f2be29c7fe42d8d0592bf2c9ca97e7a5              823 Packages.bz2
- 2eac41e457eec5664f5e29c81abfaa3e03b273d1              778 Packages.gz
- 27b4f317d5baef12cabb7c711a67076ee2f57adc              860 Packages.xz
+ 135adf41ab5873af93c2d52a89bf2afd0e2842f0             1185 Packages
+ 75c2a621ac65ce61e72c1c90347b36d87829a305              819 Packages.bz2
+ 53f8267df92063798387b0ee500602b0680e64fe              780 Packages.gz
+ e4cfa90f12c84974bc8b6ebd496501631554ea34              864 Packages.xz
 SHA256:
- 342898a90c801bd30dae7859c1751d72e208de3f676a43a8e1feacf4411c72b4             1185 Packages
- a0eaa06b8c5e24723830147eac23a4e8306b39fa7807260a4f103e4cc60e7548              823 Packages.bz2
- a0e41f259ca4be4838053c7733b956c2b0de38fa2bf4ccfe5eb9e31bde061985              778 Packages.gz
- 24ce0d346079d8aa9d7e56002abddd17bbc3735b4871ea2c0bc77a29cbf9e542              860 Packages.xz
+ 24c5940d8297662f6502c5fa18ee4047caebfe8204fc20f1ad43f17c482b1ca6             1185 Packages
+ 9a150ce2feea056abbc087bbd1faebfcea6173abf8d4712e37a4e47bad2f73b9              819 Packages.bz2
+ fa74a1ff0ea716ab41bf1a130c8b2ddca2991484be6625318f7634651e6bea56              780 Packages.gz
+ ef751c3f5bf0eea2dfb94cd1dcdf7f93981bbb5e300ada1d8cc0c54e9de93dbb              864 Packages.xz
 SHA512:
- 2a9c245c09b5941940feee15a2349778a5017545c6af2efd430ca43f5b53dadff6e3b6027080a410307d1ce50c78579998b0249c360281db201b16a868ae1556             1185 Packages
- 8e9e8d1abf32ebbd42747f1cafd70404810414aa77c3f3868156fc61278eceb9ecaccad07cf1876c1ceefc002eccc88319ed6296e857cd0b896c1d3b5f7ade88              823 Packages.bz2
- 2d1fdb5985c917f777d2f283b6f69c09582bfab2fd04ca12ef6c4c0c2adf3de4857bb13c3cc69ab470d153a35a4839da706bae3c5d6ac3e3444b18695de17a44              778 Packages.gz
- 7652b3ff05f04e009be39a44705ad6275676dea46b9c21d972eb6dd9071e2eff18e30001aaba26004051bc24aa705ea3080cdb7a21e1d38d625e5c40a83f1f11              860 Packages.xz
+ 7c874d9236a792346bdadb4695df7a4c4beb244b3f15d7236d9bd049ade34fbe3eaff79cd621dad3e699decfd9a7da0efd68633eae2b9895701a5df9ef567be0             1185 Packages
+ a88a1b0f3f9ec5d535883d41e3ab4c41d1ed54c892cf8d44c71caf49a046c4e8c15519e4073743b278db514a000c8454f6fcdf2c173b69e5d02b2a34d5d927d8              819 Packages.bz2
+ dd7be77aad3619d3a71641e5b0558a47a70299eb443f07c797e659414512db8e61084570411f96a750723f4804920fcb9a64139bea4a285c398f5bbdf72ee630              780 Packages.gz
+ 5350eacd5c5a8175ea3923d9c55a48352322d09cf0de5ca18bbe2d3c8fc44e9764afd3783c61bc6de447d6eef1de1c44fed9fc5dabf9427241070ac48d1b4186              864 Packages.xz

@@ -19,18 +19,27 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
         },
       },
+      {
+        name: 'strip-crossorigin-attr',
+        apply: 'build',
+        transformIndexHtml(html: string): string {
+          return html
+            .replace(/<script([^>]*)\scrossorigin(?=\s|>)/gi, '<script$1')
+            .replace(/<link([^>]*)\scrossorigin(?=\s|>)/gi, '<link$1');
+        },
+      },
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': import.meta.dirname,
       },
     },
     build: {
