@@ -6,8 +6,9 @@ xset s off 2>/dev/null || true
 xset -dpms 2>/dev/null || true
 xset s noblank 2>/dev/null || true
 
-# Start lightweight window manager in background
+# Start lightweight window manager in background and wait briefly for X11 WM ready
 openbox-session &
+sleep 1
 
 # Wait for local DeckWrite backend service on port 3000
 for _ in $(seq 1 60); do
@@ -26,12 +27,18 @@ for candidate in chromium chromium-browser google-chrome; do
 done
 
 if [ -n "$BROWSER" ]; then
+  # Software/ANGLE GL flags prevent black screens on Linux VMs, RPi 1-3, and legacy GPUs under Openbox
   exec "$BROWSER" \
     --kiosk \
     --noerrdialogs \
     --disable-infobars \
     --no-first-run \
     --disable-session-crashed-bubble \
+    --disable-gpu-sandbox \
+    --use-gl=angle \
+    --use-angle=swiftshader \
+    --enable-webgl \
+    --ignore-gpu-blocklist \
     --touch-events=enabled \
     --enable-pinch \
     --autoplay-policy=no-user-gesture-required \

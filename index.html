@@ -3,19 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DeckWrite — Debian 13 Real-Time DVD-Video Recorder</title>
-    <meta name="description" content="Real-time DVD-Video recorder for Debian 13 with live capture preview, 2500 kbps MPEG-2 / 96 kbps AC-3 encoding, DVD-RW formatting, dvdauthor finalization, and automatic temp MPG cleanup." />
-    <meta property="og:title" content="DeckWrite — Debian 13 Real-Time DVD-Video Recorder" />
-    <meta property="og:description" content="Real-time DVD-Video recorder for Debian 13 with live capture preview, 2500 kbps MPEG-2 / 96 kbps AC-3 encoding, DVD-RW formatting, dvdauthor finalization, and automatic temp MPG cleanup." />
+    <title>DeckWrite — Cross-Platform Real-Time DVD-Video Recorder</title>
+    <meta name="description" content="Cross-platform real-time DVD-Video recorder for Linux, Windows, and macOS with live capture preview, adaptive MPEG-2 / AC-3 encoding, DVD-RW formatting, dvdauthor finalization, and automatic temp MPG cleanup." />
+    <meta property="og:title" content="DeckWrite — Cross-Platform Real-Time DVD-Video Recorder" />
+    <meta property="og:description" content="Cross-platform real-time DVD-Video recorder for Linux, Windows, and macOS with live capture preview, adaptive MPEG-2 / AC-3 encoding, DVD-RW formatting, dvdauthor finalization, and automatic temp MPG cleanup." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin:0;background-color:#0b0d10;color:#e6e9ef;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;">
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;">
+        <div style="max-width:460px;width:100%;background:#12151b;border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:20px;">
+          <div style="font-size:16px;font-weight:700;color:#ffffff;">DeckWrite</div>
+          <div id="dw-boot-status" style="margin-top:6px;font-size:13px;color:#94a3b8;">Loading recorder interface...</div>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        function showBootError(msg) {
+          var el = document.getElementById('dw-boot-status');
+          if (el) {
+            el.style.color = '#f87171';
+            el.style.fontFamily = 'monospace';
+            el.style.whiteSpace = 'pre-wrap';
+            el.textContent = 'Startup error: ' + msg;
+          }
+        }
+        window.addEventListener('error', function (e) {
+          var detail = (e && (e.message || (e.filename ? 'Failed to load ' + e.filename : 'Unknown script error'))) || 'Unknown error';
+          showBootError(detail);
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var reason = e && e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled promise rejection';
+          showBootError(reason);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

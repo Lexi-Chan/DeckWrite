@@ -441,7 +441,23 @@ async function startServer() {
   });
 
   // Vite dev middleware or static production serving
-  if (process.env.NODE_ENV !== 'production') {
+  const candidateDistDirs = [
+    path.resolve(currentDir, 'dist'),
+    path.resolve(process.cwd(), 'dist'),
+    path.resolve(path.dirname(process.argv[1] || process.cwd()), 'dist'),
+  ];
+  const distPath =
+    candidateDistDirs.find((d) => fs.existsSync(path.join(d, 'index.html'))) ||
+    candidateDistDirs[0];
+
+  const hasViteDevSource = fs.existsSync(
+    path.resolve(currentDir, 'src', 'main.tsx')
+  );
+  const useStaticDist =
+    process.env.NODE_ENV === 'production' ||
+    (!hasViteDevSource && fs.existsSync(path.join(distPath, 'index.html')));
+
+  if (!useStaticDist) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -456,10 +472,26 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(currentDir, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: 'index.html' }));
+    app.get('*', (req, res) => {
+      if (
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/assets/') ||
+        /\.(js|mjs|css|map|png|jpg|jpeg|svg|ico|woff2?)$/i.test(req.path)
+      ) {
+        res.status(404).send('Not found');
+        return;
+      }
+      const indexHtmlPath = path.join(distPath, 'index.html');
+      if (!fs.existsSync(indexHtmlPath)) {
+        res
+          .status(500)
+          .send(
+            'DeckWrite UI dist/index.html not found. Run npm run build first.'
+          );
+        return;
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 

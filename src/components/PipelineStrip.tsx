@@ -68,7 +68,9 @@ export const PipelineStrip: React.FC<PipelineStripProps> = ({
 }) => {
   const currentIdx = ORDER[job.phase];
   const isSelectedPreFormatted = Boolean(
-    selectedDrive && job.preFormattedDrives.includes(selectedDrive)
+    selectedDrive &&
+      Array.isArray(job.preFormattedDrives) &&
+      job.preFormattedDrives.includes(selectedDrive)
   );
 
   const getDetailText = (stageId: JobPhase): string => {

@@ -109,19 +109,26 @@ if [ "$STOP_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+NODE_BIN="$(command -v node || echo /usr/bin/node)"
+
 is_listening() {
-  node -e "fetch('http://127.0.0.1:\${PORT}/api/job/state').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null
+  "$NODE_BIN" -e "fetch('http://127.0.0.1:\${PORT}/api/job/state').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null
 }
 
 if ! is_listening; then
   cd /opt/deckwrite
-  NODE_ENV=production PORT="$PORT" nohup /usr/bin/node /opt/deckwrite/server.cjs >"$LOG_FILE" 2>&1 &
+  NODE_ENV=production PORT="$PORT" nohup "$NODE_BIN" /opt/deckwrite/server.cjs >"$LOG_FILE" 2>&1 &
   SERVER_PID=$!
   echo "$SERVER_PID" > "$PID_FILE"
 
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 50); do
     if is_listening; then
       break
+    fi
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      echo "DeckWrite server exited unexpectedly. Log ($LOG_FILE):" >&2
+      cat "$LOG_FILE" >&2 || true
+      exit 1
     fi
     sleep 0.2
   done
@@ -135,8 +142,12 @@ if [ "$HEADLESS" -eq 0 ]; then
     xdg-open "$URL" >/dev/null 2>&1 &
   elif command -v chromium >/dev/null 2>&1; then
     chromium "$URL" >/dev/null 2>&1 &
+  elif command -v chromium-browser >/dev/null 2>&1; then
+    chromium-browser "$URL" >/dev/null 2>&1 &
   elif command -v firefox >/dev/null 2>&1; then
     firefox "$URL" >/dev/null 2>&1 &
+  elif command -v firefox-esr >/dev/null 2>&1; then
+    firefox-esr "$URL" >/dev/null 2>&1 &
   fi
 else
   wait "$SERVER_PID" 2>/dev/null || true
@@ -259,6 +270,7 @@ fs.writeFileSync(path.join(stagingRoot, 'DEBIAN/control'), controlContent, {
 const postinst = `#!/bin/sh
 set -e
 chmod 0755 /usr/bin/deckwrite
+pkill -f '/opt/deckwrite/server\\.cjs' >/dev/null 2>&1 || true
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
 fi

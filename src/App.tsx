@@ -59,6 +59,21 @@ const INITIAL_JOB_STATE: ActiveJobState = {
   logs: [],
 };
 
+function normalizeJobState(raw: unknown): ActiveJobState {
+  if (!raw || typeof raw !== 'object') {
+    return INITIAL_JOB_STATE;
+  }
+  const obj = raw as Partial<ActiveJobState>;
+  return {
+    ...INITIAL_JOB_STATE,
+    ...obj,
+    preFormattedDrives: Array.isArray(obj.preFormattedDrives)
+      ? obj.preFormattedDrives
+      : [],
+    logs: Array.isArray(obj.logs) ? obj.logs : [],
+  };
+}
+
 function formatClock(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
   const h = Math.floor(s / 3600);
@@ -235,8 +250,11 @@ export function App() {
           fetch('/api/job/state'),
           fetch('/api/job/history'),
         ]);
-        if (sRes.ok) setJobState(await sRes.json());
-        if (hRes.ok) setHistory(await hRes.json());
+        if (sRes.ok) setJobState(normalizeJobState(await sRes.json()));
+        if (hRes.ok) {
+          const hist = await hRes.json();
+          if (Array.isArray(hist)) setHistory(hist as CompletedJobRecord[]);
+        }
       } catch {
         // ignore
       }
@@ -257,34 +275,44 @@ export function App() {
     let reconnectTimer: number | null = null;
 
     const connect = () => {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/capture`);
-      ws.binaryType = 'arraybuffer';
-      wsRef.current = ws;
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/capture`);
+        ws.binaryType = 'arraybuffer';
+        wsRef.current = ws;
 
-      ws.onmessage = (evt) => {
-        if (typeof evt.data === 'string') {
-          try {
-            const msg = JSON.parse(evt.data) as {
-              type: string;
-              data: unknown;
-            };
-            if (msg.type === 'state') {
-              setJobState(msg.data as ActiveJobState);
-            } else if (msg.type === 'history') {
-              setHistory(msg.data as CompletedJobRecord[]);
+        ws.onmessage = (evt) => {
+          if (typeof evt.data === 'string') {
+            try {
+              const msg = JSON.parse(evt.data) as {
+                type: string;
+                data: unknown;
+              };
+              if (msg.type === 'state') {
+                setJobState(normalizeJobState(msg.data));
+              } else if (msg.type === 'history' && Array.isArray(msg.data)) {
+                setHistory(msg.data as CompletedJobRecord[]);
+              }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
           }
-        }
-      };
+        };
 
-      ws.onclose = () => {
+        ws.onerror = () => {
+          // handled by onclose reconnect
+        };
+
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connect, 1500);
+          }
+        };
+      } catch {
         if (!closed) {
-          reconnectTimer = window.setTimeout(connect, 1500);
+          reconnectTimer = window.setTimeout(connect, 2500);
         }
-      };
+      }
     };
 
     connect();
@@ -548,7 +576,7 @@ export function App() {
       if (!res.ok) {
         throw new Error(data.error || 'Failed to start recording job.');
       }
-      setJobState(data as ActiveJobState);
+      setJobState(normalizeJobState(data));
       if (captureEngine === 'linux-v4l2' && previewActive) {
         // Re-bind <video> to live recording tee stream
         setV4l2StreamUrl(`/api/preview/v4l2-stream?t=${Date.now()}`);
@@ -588,7 +616,7 @@ export function App() {
         `DVD-RW in ${drive} formatted — next job on ${drive} will skip formatting and run Record & Burn directly.`
       );
       const stateRes = await fetch('/api/job/state');
-      if (stateRes.ok) setJobState(await stateRes.json());
+      if (stateRes.ok) setJobState(normalizeJobState(await stateRes.json()));
       await refreshSystemStatus();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Format failed.');
@@ -610,13 +638,13 @@ export function App() {
       if (!res.ok) throw new Error(data.error || 'Eject failed.');
       setActionNotice(`Ejected tray for ${drive}.`);
       const stateRes = await fetch('/api/job/state');
-      if (stateRes.ok) setJobState(await stateRes.json());
+      if (stateRes.ok) setJobState(normalizeJobState(await stateRes.json()));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Eject failed.');
     }
   };
 
-  const isDrivePreFormatted = jobState.preFormattedDrives.includes(drive);
+  const isDrivePreFormatted = (jobState.preFormattedDrives || []).includes(drive);
 
   const currentDriveInfo = capabilities?.opticalDrives.find(
     (d) => d.device === drive

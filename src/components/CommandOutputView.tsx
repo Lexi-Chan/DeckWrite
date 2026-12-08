@@ -11,11 +11,12 @@ export const CommandOutputView: React.FC<CommandOutputViewProps> = ({
   phase,
 }) => {
   const [filterPhase, setFilterPhase] = useState<'all' | JobPhase>('all');
+  const safeLogs = Array.isArray(logs) ? logs : [];
 
   const filtered = useMemo(() => {
-    if (filterPhase === 'all') return logs;
-    return logs.filter((l) => l.phase === filterPhase);
-  }, [logs, filterPhase]);
+    if (filterPhase === 'all') return safeLogs;
+    return safeLogs.filter((l) => l.phase === filterPhase);
+  }, [safeLogs, filterPhase]);
 
   const filters: Array<{ id: 'all' | JobPhase; label: string }> = [
     { id: 'all', label: 'All Output' },

@@ -210,6 +210,7 @@ goto parse_args
 
 set "PID_FILE=%LOCALAPPDATA%\\DeckWrite\\deckwrite.pid"
 set "LOG_FILE=%LOCALAPPDATA%\\DeckWrite\\deckwrite.log"
+set "ERR_FILE=%LOCALAPPDATA%\\DeckWrite\\deckwrite.err.log"
 if not exist "%LOCALAPPDATA%\\DeckWrite" mkdir "%LOCALAPPDATA%\\DeckWrite" >nul 2>nul
 
 if "%STOP_ONLY%"=="1" (
@@ -252,16 +253,37 @@ if "%HEADLESS%"=="1" (
   exit /b %errorlevel%
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$p = Start-Process -FilePath '%NODE_BIN%' -ArgumentList '\"%~dp0app\\server.cjs\"' -WorkingDirectory '%~dp0app' -WindowStyle Hidden -PassThru; Set-Content -Path '%PID_FILE%' -Value $p.Id"
+set "DW_NODE=%NODE_BIN%"
+set "DW_APP_DIR=%~dp0app"
+set "DW_APP_JS=%~dp0app\\server.cjs"
+set "DW_PID_FILE=%PID_FILE%"
+set "DW_LOG_FILE=%LOG_FILE%"
+set "DW_ERR_FILE=%ERR_FILE%"
 
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$p = Start-Process -FilePath $env:DW_NODE -ArgumentList @($env:DW_APP_JS) -WorkingDirectory $env:DW_APP_DIR -RedirectStandardOutput $env:DW_LOG_FILE -RedirectStandardError $env:DW_ERR_FILE -WindowStyle Hidden -PassThru; Set-Content -Path $env:DW_PID_FILE -Value $p.Id"
+
+set "READY=0"
 for /L %%i in (1,1,30) do (
   powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:%PORT%/api/job/state' -TimeoutSec 1; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1" >nul 2>nul
-  if not errorlevel 1 goto open_ui
+  if not errorlevel 1 (
+    set "READY=1"
+    goto open_ui
+  )
   timeout /t 1 /nobreak >nul
 )
 
 :open_ui
+if "%READY%"=="0" (
+  echo.
+  echo [DeckWrite] Warning: server did not respond in time on port %PORT%.
+  echo Check logs at:
+  echo   %LOG_FILE%
+  echo   %ERR_FILE%
+  if exist "%ERR_FILE%" type "%ERR_FILE%"
+  pause
+  exit /b 1
+)
 start "" "http://127.0.0.1:%PORT%"
 echo DeckWrite is running at http://127.0.0.1:%PORT%
 echo To stop DeckWrite later, run: DeckWrite.bat --stop
@@ -503,9 +525,13 @@ if ! is_listening; then
   SERVER_PID=$!
   echo "$SERVER_PID" > "$PID_FILE"
 
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 50); do
     if is_listening; then
       break
+    fi
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      osascript -e 'display dialog "DeckWrite server failed to start.\n\nCheck log at ~/Library/Logs/DeckWrite.log" buttons {"OK"} default button 1 with title "DeckWrite"' >/dev/null 2>&1 || true
+      exit 1
     fi
     sleep 0.2
   done
