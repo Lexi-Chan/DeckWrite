@@ -221,16 +221,15 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
 
-  deploy-pages:
-    name: Build & Deploy Jekyll APT + Cydia/Zebra/Sileo Repo
+  build-pages:
+    name: Build Jekyll APT + Cydia/Zebra/Sileo Site
     needs: [build, build-mobile]
     if: >-
       github.event_name != 'pull_request' &&
       needs.build.result == 'success' &&
       needs.build-mobile.result == 'success'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      enabled: ${{ steps.pages_check.outputs.enabled }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -245,6 +244,15 @@ jobs:
         id: pages
         continue-on-error: true
         uses: actions/configure-pages@v5
+
+      - name: Check Pages enablement
+        id: pages_check
+        run: |
+          if [ "${{ steps.pages.outcome }}" = "success" ] && [ -n "${{ steps.pages.outputs.base_url }}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Download Debian .deb artifact
         uses: actions/download-artifact@v8
@@ -272,13 +280,27 @@ jobs:
           destination: ./_site
 
       - name: Upload Pages artifact
-        if: steps.pages.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
+        if: steps.pages_check.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v4
         with:
           path: ./_site
 
+  deploy-pages:
+    name: Deploy Jekyll APT + Cydia/Zebra/Sileo Repo to GitHub Pages
+    needs: [build-pages]
+    if: >-
+      github.event_name != 'pull_request' &&
+      needs.build-pages.result == 'success' &&
+      needs.build-pages.outputs.enabled == 'true'
+    concurrency:
+      group: 'pages'
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
-        if: steps.pages.outcome == 'success'
         id: deployment
         uses: actions/deploy-pages@v4
 
