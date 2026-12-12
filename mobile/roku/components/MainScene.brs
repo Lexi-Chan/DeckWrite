@@ -1,6 +1,5 @@
 sub init()
     m.pickerGroup = m.top.findNode("pickerGroup")
-    m.pickerButtonsFocusTarget = m.top.findNode("pickerButtonsFocusTarget")
     m.playerGroup = m.top.findNode("playerGroup")
     m.playerFocusTarget = m.top.findNode("playerFocusTarget")
 
@@ -8,9 +7,11 @@ sub init()
     m.hostList = m.top.findNode("hostList")
     m.emptyGroup = m.top.findNode("emptyGroup")
 
+    m.rescanBtn = m.top.findNode("rescanBtn")
     m.rescanRing = m.top.findNode("rescanRing")
     m.rescanBg = m.top.findNode("rescanBg")
     m.rescanLabel = m.top.findNode("rescanLabel")
+    m.manualBtn = m.top.findNode("manualBtn")
     m.manualRing = m.top.findNode("manualRing")
     m.manualBg = m.top.findNode("manualBg")
     m.manualLabel = m.top.findNode("manualLabel")
@@ -26,12 +27,15 @@ sub init()
     m.hudPhaseBg = m.top.findNode("hudPhaseBg")
     m.hudPhaseLabel = m.top.findNode("hudPhaseLabel")
 
+    m.hudResyncBtn = m.top.findNode("hudResyncBtn")
     m.hudResyncRing = m.top.findNode("hudResyncRing")
     m.hudResyncBg = m.top.findNode("hudResyncBg")
     m.hudResyncLabel = m.top.findNode("hudResyncLabel")
+    m.hudAudioBtn = m.top.findNode("hudAudioBtn")
     m.hudAudioRing = m.top.findNode("hudAudioRing")
     m.hudAudioBg = m.top.findNode("hudAudioBg")
     m.hudAudioLabel = m.top.findNode("hudAudioLabel")
+    m.hudSwitchBtn = m.top.findNode("hudSwitchBtn")
     m.hudSwitchRing = m.top.findNode("hudSwitchRing")
     m.hudSwitchBg = m.top.findNode("hudSwitchBg")
     m.hudSwitchLabel = m.top.findNode("hudSwitchLabel")
@@ -43,6 +47,7 @@ sub init()
     m.toastGroup = m.top.findNode("toastGroup")
     m.toastLabel = m.top.findNode("toastLabel")
 
+    m.focusInitTimer = m.top.findNode("focusInitTimer")
     m.hudTimer = m.top.findNode("hudTimer")
     m.reconnectTimer = m.top.findNode("reconnectTimer")
     m.toastTimer = m.top.findNode("toastTimer")
@@ -59,6 +64,7 @@ sub init()
 
     m.hostList.observeField("itemSelected", "onHostSelected")
     m.liveVideo.observeField("state", "onVideoStateChanged")
+    m.focusInitTimer.observeField("fire", "onFocusInitTimer")
     m.hudTimer.observeField("fire", "onHudTimerFire")
     m.reconnectTimer.observeField("fire", "onReconnectTimerFire")
     m.toastTimer.observeField("fire", "onToastTimerFire")
@@ -70,9 +76,22 @@ sub init()
     m.switchTask = invalid
     m.manualDialog = invalid
 
-    applyPickerFocus()
+    updatePickerButtonVisuals()
     updateHudButtonVisuals()
+    m.focusInitTimer.control = "start"
     startDiscoveryScan()
+end sub
+
+sub onAppShown()
+    if m.top.appShown = true
+        applyPickerFocus()
+    end if
+end sub
+
+sub onFocusInitTimer()
+    if m.pickerGroup.visible and m.manualDialog = invalid
+        applyPickerFocus()
+    end if
 end sub
 
 ' =========================================================
@@ -85,9 +104,11 @@ sub applyPickerFocus()
 
     if m.pickerFocusZone = "list" and m.hosts.Count() > 0
         m.hostList.SetFocus(true)
+    else if m.pickerFocusZone = "manual"
+        m.manualBtn.SetFocus(true)
     else
-        if m.pickerFocusZone = "list" then m.pickerFocusZone = "rescan"
-        m.pickerButtonsFocusTarget.SetFocus(true)
+        m.pickerFocusZone = "rescan"
+        m.rescanBtn.SetFocus(true)
     end if
     updatePickerButtonVisuals()
 end sub
@@ -138,7 +159,7 @@ sub onHostsUpdated()
 
     if hosts.Count() > 0
         m.emptyGroup.visible = false
-        if not hadHosts and m.pickerGroup.visible and m.manualDialog = invalid
+        if not hadHosts and m.pickerGroup.visible and m.manualDialog = invalid and m.pickerFocusZone = "rescan"
             m.pickerFocusZone = "list"
             applyPickerFocus()
         end if
@@ -289,7 +310,6 @@ sub openPlayerForHost(hostObj as object)
     showHud(true)
     startHostPollTask(hostObj.baseUrl)
     startVideoPlayback()
-    m.playerFocusTarget.SetFocus(true)
 end sub
 
 sub closePlayerToPicker()
@@ -342,7 +362,7 @@ sub startVideoPlayback()
 
     content = CreateObject("roSGNode", "ContentNode")
     ts = CreateObject("roTimespan")
-    cacheBust = StrI(ts.TotalMilliseconds()).Trim()
+    cacheBust = Str(ts.TotalMilliseconds()).Trim()
     content.url = m.selectedHost.hlsUrl + "?t=" + cacheBust
     content.streamFormat = "hls"
     content.live = true
@@ -446,7 +466,7 @@ function formatClock(totalSec as integer) as string
 end function
 
 function pad2(n as integer) as string
-    s = StrI(n).Trim()
+    s = Str(n).Trim()
     if Len(s) < 2 then return "0" + s
     return s
 end function
@@ -463,12 +483,24 @@ sub showHud(autoHide as boolean)
         m.hudTimer.control = "start"
     end if
     updateHudButtonVisuals()
+    if m.playerGroup.visible and not m.sourcePickerGroup.visible
+        if m.hudBtnIndex = 0
+            m.hudResyncBtn.SetFocus(true)
+        else if m.hudBtnIndex = 1
+            m.hudAudioBtn.SetFocus(true)
+        else
+            m.hudSwitchBtn.SetFocus(true)
+        end if
+    end if
 end sub
 
 sub hideHud()
     m.hudVisible = false
     m.hudGroup.visible = false
     m.hudTimer.control = "stop"
+    if m.playerGroup.visible and not m.sourcePickerGroup.visible
+        m.playerFocusTarget.SetFocus(true)
+    end if
 end sub
 
 sub onHudTimerFire()
@@ -566,7 +598,6 @@ end sub
 
 sub closeSourceSwitcher()
     m.sourcePickerGroup.visible = false
-    m.playerFocusTarget.SetFocus(true)
     showHud(true)
 end sub
 
@@ -642,7 +673,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
 
         if m.pickerFocusZone = "list"
             if key = "down"
-                if m.hosts.Count() = 0 or m.hostList.itemFocused >= m.hosts.Count() - 1
+                if m.hosts.Count() = 0 or m.hostList.itemFocused < 0 or m.hostList.itemFocused >= m.hosts.Count() - 1
                     m.pickerFocusZone = "rescan"
                     applyPickerFocus()
                     return true

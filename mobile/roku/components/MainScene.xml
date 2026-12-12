@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="MainScene" extends="Scene">
+  <interface>
+    <field id="appShown" type="boolean" value="false" onChange="onAppShown" />
+  </interface>
   <script type="text/brightscript" uri="MainScene.brs" />
   <children>
     <!-- Solid Dark Broadcast Canvas -->
@@ -9,7 +12,6 @@
          SCREEN 1: NETWORK DISCOVERY & DECKWRITE COMPUTER PICKER
          ========================================================= -->
     <Group id="pickerGroup" visible="true">
-      <Group id="pickerButtonsFocusTarget" focusable="true" />
 
       <Rectangle width="1920" height="148" color="#12151B" />
       <Rectangle width="1920" height="2" translation="[0, 148]" color="#222834" />
@@ -45,6 +47,7 @@
 
       <MarkupList
         id="hostList"
+        focusable="true"
         translation="[100, 232]"
         itemComponentName="HostItem"
         numColumns="1"
@@ -81,7 +84,7 @@
 
       <!-- Bottom Action Buttons on Picker (with 4px bright outer focus rings) -->
       <Group id="pickerButtonsGroup" translation="[100, 912]">
-        <Group id="rescanBtn" translation="[0, 0]">
+        <Group id="rescanBtn" focusable="true" translation="[0, 0]">
           <Rectangle id="rescanRing" width="348" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
           <Rectangle id="rescanBg" width="340" height="68" color="#141923" />
           <Label
@@ -96,7 +99,7 @@
           />
         </Group>
 
-        <Group id="manualBtn" translation="[368, 0]">
+        <Group id="manualBtn" focusable="true" translation="[368, 0]">
           <Rectangle id="manualRing" width="388" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
           <Rectangle id="manualBg" width="380" height="68" color="#141923" />
           <Label
@@ -207,7 +210,7 @@
           <Rectangle width="1920" height="156" color="#0B0D10" opacity="0.90" />
           <Rectangle width="1920" height="2" color="#334155" opacity="0.7" />
 
-          <Group id="hudResyncBtn" translation="[72, 38]">
+          <Group id="hudResyncBtn" focusable="true" translation="[72, 38]">
             <Rectangle id="hudResyncRing" width="358" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
             <Rectangle id="hudResyncBg" width="350" height="68" color="#141923" />
             <Label
@@ -222,7 +225,7 @@
             />
           </Group>
 
-          <Group id="hudAudioBtn" translation="[448, 38]">
+          <Group id="hudAudioBtn" focusable="true" translation="[448, 38]">
             <Rectangle id="hudAudioRing" width="388" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
             <Rectangle id="hudAudioBg" width="380" height="68" color="#141923" />
             <Label
@@ -237,7 +240,7 @@
             />
           </Group>
 
-          <Group id="hudSwitchBtn" translation="[854, 38]">
+          <Group id="hudSwitchBtn" focusable="true" translation="[854, 38]">
             <Rectangle id="hudSwitchRing" width="338" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
             <Rectangle id="hudSwitchBg" width="330" height="68" color="#141923" />
             <Label
@@ -326,6 +329,7 @@
     </Group>
 
     <!-- Timers -->
+    <Timer id="focusInitTimer" duration="0.15" repeat="false" />
     <Timer id="hudTimer" duration="6" repeat="false" />
     <Timer id="reconnectTimer" duration="1.8" repeat="false" />
     <Timer id="toastTimer" duration="3" repeat="false" />

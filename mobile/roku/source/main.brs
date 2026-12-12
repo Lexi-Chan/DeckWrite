@@ -7,6 +7,8 @@ sub Main()
 
     scene = screen.CreateScene("MainScene")
     screen.show()
+    ' Trigger focus setup AFTER the Scene is live on screen
+    scene.appShown = true
 
     while true
         msg = wait(0, m.port)

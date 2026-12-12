@@ -19,28 +19,31 @@ sub executeDiscovery()
         probeUrlList(savedUrls, "Saved", 800)
     end if
 
-    ' 2. UPnP SSDP UDP multicast discovery (239.255.255.250:1900)
-    m.top.statusText = "Sending SSDP discovery broadcast on local network..."
+    ' 2. Fast parallel /24 LAN subnet HTTP scan on port 3000 (most reliable across Wi-Fi / isolated subnets)
+    prefixes = getLocalSubnetPrefixes()
+    if prefixes.Count() = 0
+        m.top.statusText = "No local Wi-Fi/Ethernet IPv4 subnet detected. Checking SSDP..."
+    end if
+
+    for each prefix in prefixes
+        candidateUrls = []
+        for octet = 1 to 254
+            candidateUrls.Push("http://" + prefix + "." + Str(octet).Trim() + ":3000/upnp/device.xml")
+        end for
+        probeXmlUrlListBatchedWithStatus(candidateUrls, prefix, "LAN Scan", 44, 420)
+    end for
+
+    ' 3. Targeted UPnP SSDP multicast discovery (239.255.255.250:1900) as bonus check
+    m.top.statusText = "Checking UPnP SSDP responses on local network..."
     ssdpXmlUrls = runSsdpSearch()
     if ssdpXmlUrls.Count() > 0
         probeXmlUrlList(ssdpXmlUrls, "UPnP SSDP", 900)
     end if
 
-    ' 3. Fast parallel /24 LAN subnet scan on port 3000 (handles multicast-isolated Wi-Fi routers)
-    prefixes = getLocalSubnetPrefixes()
-    for each prefix in prefixes
-        m.top.statusText = "Scanning " + prefix + ".x for DeckWrite computers..."
-        candidateUrls = []
-        for octet = 1 to 254
-            candidateUrls.Push("http://" + prefix + "." + StrI(octet).Trim() + ":3000/upnp/device.xml")
-        end for
-        probeXmlUrlListBatched(candidateUrls, "LAN Scan", 42, 450)
-    end for
-
     if m.orderedHosts.Count() = 0
-        m.top.statusText = "No DeckWrite computers found yet. Ensure DeckWrite is running or add PC IP manually."
+        m.top.statusText = "No DeckWrite computers found. Verify DeckWrite is running on port 3000 or press Add PC IP Manually."
     else
-        m.top.statusText = "Found " + StrI(m.orderedHosts.Count()).Trim() + " DeckWrite computer(s). Press OK to watch live with audio."
+        m.top.statusText = "Found " + Str(m.orderedHosts.Count()).Trim() + " DeckWrite computer(s). Press OK to watch live with audio."
     end if
     m.top.scanDone = true
 end sub
@@ -131,36 +134,29 @@ function runSsdpSearch() as object
     sock = CreateObject("roDatagramSocket")
     if sock = invalid then return locations
 
+    ssdpAddr = CreateObject("roSocketAddress")
+    if ssdpAddr = invalid then return locations
+    ssdpAddr.SetAddress("239.255.255.250:1900")
+    if not ssdpAddr.IsAddressValid() then return locations
+
     port = CreateObject("roMessagePort")
     sock.setMessagePort(port)
-
-    bindAddr = CreateObject("roSocketAddress")
-    bindAddr.SetPort(0)
-    sock.Bind(bindAddr)
-
-    ssdpAddr = CreateObject("roSocketAddress")
-    ssdpAddr.SetHostName("239.255.255.250")
-    ssdpAddr.SetPort(1900)
-    sock.SetSendToAddress(ssdpAddr)
-    sock.SetBroadcast(true)
+    if not sock.SetSendToAddress(ssdpAddr)
+        sock.Close()
+        return locations
+    end if
     sock.NotifyReadable(true)
 
     crlf = Chr(13) + Chr(10)
-    targets = [
-        "urn:deckwrite-io:device:DvdRecorder:1",
-        "ssdp:all"
-    ]
-    for each st in targets
-        pkt = "M-SEARCH * HTTP/1.1" + crlf + "HOST: 239.255.255.250:1900" + crlf + "MAN: " + Chr(34) + "ssdp:discover" + Chr(34) + crlf + "MX: 1" + crlf + "ST: " + st + crlf + crlf
-        sock.sendStr(pkt)
-    end for
+    pkt = "M-SEARCH * HTTP/1.1" + crlf + "HOST: 239.255.255.250:1900" + crlf + "MAN: " + Chr(34) + "ssdp:discover" + Chr(34) + crlf + "MX: 1" + crlf + "ST: urn:deckwrite-io:device:DvdRecorder:1" + crlf + crlf
+    sock.SendStr(pkt)
 
     deadline = CreateObject("roTimespan")
     deadline.Mark()
-    while deadline.TotalMilliseconds() < 1200
-        msg = wait(150, port)
+    while deadline.TotalMilliseconds() < 850
+        msg = wait(120, port)
         if type(msg) = "roSocketEvent"
-            if sock.IsReadable()
+            if sock.IsReadable() and sock.GetCountRcvBuf() > 0
                 data = sock.ReceiveStr(4096)
                 if data <> invalid and data <> ""
                     loc = parseHeaderValue(data, "LOCATION")
@@ -200,15 +196,21 @@ sub probeUrlList(baseUrls as object, sourceLabel as string, timeoutMs as integer
 end sub
 
 sub probeXmlUrlList(xmlUrls as object, sourceLabel as string, timeoutMs as integer)
-    probeXmlUrlListBatched(xmlUrls, sourceLabel, 16, timeoutMs)
+    probeXmlUrlListBatchedWithStatus(xmlUrls, "", sourceLabel, 16, timeoutMs)
 end sub
 
-sub probeXmlUrlListBatched(xmlUrls as object, sourceLabel as string, batchSize as integer, timeoutMs as integer)
-    if xmlUrls.Count() = 0 then return
+sub probeXmlUrlListBatchedWithStatus(xmlUrls as object, prefixLabel as string, sourceLabel as string, batchSize as integer, timeoutMs as integer)
+    total = xmlUrls.Count()
+    if total = 0 then return
     idx = 0
-    while idx < xmlUrls.Count()
+    while idx < total
         batchEnd = idx + batchSize - 1
-        if batchEnd >= xmlUrls.Count() then batchEnd = xmlUrls.Count() - 1
+        if batchEnd >= total then batchEnd = total - 1
+
+        if prefixLabel <> ""
+            pct = Int(((batchEnd + 1) * 100) / total)
+            m.top.statusText = "Scanning " + prefixLabel + ".x for DeckWrite (" + Str(pct).Trim() + "%)..."
+        end if
 
         port = CreateObject("roMessagePort")
         transfers = {}
@@ -222,7 +224,7 @@ sub probeXmlUrlListBatched(xmlUrls as object, sourceLabel as string, batchSize a
                 xfer.SetMessagePort(port)
                 xfer.RetainBodyOnError(false)
                 if xfer.AsyncGetToString()
-                    idStr = StrI(xfer.GetIdentity()).Trim()
+                    idStr = Str(xfer.GetIdentity()).Trim()
                     transfers[idStr] = { xfer: xfer, url: url }
                     activeCount = activeCount + 1
                 end if
@@ -232,9 +234,9 @@ sub probeXmlUrlListBatched(xmlUrls as object, sourceLabel as string, batchSize a
         timer = CreateObject("roTimespan")
         timer.Mark()
         while activeCount > 0 and timer.TotalMilliseconds() < timeoutMs
-            msg = wait(60, port)
+            msg = wait(50, port)
             if type(msg) = "roUrlEvent"
-                idStr = StrI(msg.GetSourceIdentity()).Trim()
+                idStr = Str(msg.GetSourceIdentity()).Trim()
                 if transfers.DoesExist(idStr)
                     entry = transfers[idStr]
                     transfers.Delete(idStr)
@@ -325,7 +327,6 @@ function parseDeckWriteXmlAndInfo(xmlBody as string, xmlUrl as string, sourceLab
     isDeckWrite = (LCase(meta.manufacturer) = "deckwrite") or (Instr(1, LCase(meta.friendlyName), "deckwrite") > 0)
     if not isDeckWrite then return invalid
 
-    ' Always prefer the exact HTTP base URL that responded to us so LAN routing matches
     baseUrl = extractBaseUrl(xmlUrl)
     if baseUrl = "" then baseUrl = meta.apiBase
     while Right(baseUrl, 1) = "/"
