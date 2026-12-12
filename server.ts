@@ -1004,6 +1004,7 @@ async function startServer() {
       return;
     }
     res.setHeader('Content-Type', 'video/mp2t');
+    res.setHeader('Content-Length', String(data.length));
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.send(data);
   });

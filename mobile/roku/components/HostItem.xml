@@ -7,52 +7,53 @@
   </interface>
   <script type="text/brightscript" uri="HostItem.brs" />
   <children>
-    <Rectangle id="cardBg" width="1720" height="120" color="#12151B" />
-    <Rectangle id="cardBorderTop" width="1720" height="2" color="#222834" translation="[0, 0]" />
-    <Rectangle id="cardBorderBottom" width="1720" height="2" color="#222834" translation="[0, 118]" />
-    <Rectangle id="accentBar" width="8" height="120" color="#10B981" translation="[0, 0]" />
+    <!-- High-contrast outer focus frame (clearly highlights the active computer) -->
+    <Rectangle id="focusFrameBg" width="1720" height="120" color="#FFFFFF" visible="false" />
+    <Rectangle id="cardBg" width="1710" height="110" translation="[5, 5]" color="#11141A" />
+    <Rectangle id="accentBar" width="10" height="110" translation="[5, 5]" color="#10B981" />
 
     <Label
       id="nameLabel"
-      translation="[36, 18]"
-      width="1020"
+      translation="[38, 18]"
+      width="1060"
       height="42"
       text="DeckWrite Host"
-      color="#F8FAFC"
+      color="#CBD5E1"
       font="font:MediumBoldSystemFont"
     />
 
     <Label
       id="metaLabel"
-      translation="[36, 68]"
-      width="1080"
+      translation="[38, 66]"
+      width="1120"
       height="34"
       text="192.168.1.10:3000"
       color="#94A3B8"
       font="font:SmallestSystemFont"
     />
 
-    <Rectangle id="statusBg" width="230" height="40" color="#064E3B" translation="[1454, 18]" />
+    <Rectangle id="statusBg" width="230" height="36" color="#064E3B" translation="[1460, 16]" />
     <Label
       id="statusLabel"
-      translation="[1454, 24]"
+      translation="[1460, 20]"
       width="230"
-      height="32"
+      height="28"
       horizAlign="center"
       text="CAPTURE READY"
       color="#6EE7B7"
       font="font:SmallestBoldSystemFont"
     />
 
+    <Rectangle id="watchPillBg" width="230" height="36" color="#10B981" translation="[1460, 64]" visible="false" />
     <Label
       id="captureHintLabel"
-      translation="[1140, 68]"
-      width="544"
-      height="34"
+      translation="[1180, 66]"
+      width="510"
+      height="32"
       horizAlign="right"
-      text="Press OK to Watch Live A/V"
-      color="#CBD5E1"
-      font="font:SmallestSystemFont"
+      text="Select to Watch Live"
+      color="#64748B"
+      font="font:SmallestBoldSystemFont"
     />
   </children>
 </component>

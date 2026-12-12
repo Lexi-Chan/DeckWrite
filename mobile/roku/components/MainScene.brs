@@ -1,5 +1,6 @@
 sub init()
     m.pickerGroup = m.top.findNode("pickerGroup")
+    m.pickerButtonsFocusTarget = m.top.findNode("pickerButtonsFocusTarget")
     m.playerGroup = m.top.findNode("playerGroup")
     m.playerFocusTarget = m.top.findNode("playerFocusTarget")
 
@@ -7,10 +8,12 @@ sub init()
     m.hostList = m.top.findNode("hostList")
     m.emptyGroup = m.top.findNode("emptyGroup")
 
+    m.rescanRing = m.top.findNode("rescanRing")
     m.rescanBg = m.top.findNode("rescanBg")
-    m.rescanBorder = m.top.findNode("rescanBorder")
+    m.rescanLabel = m.top.findNode("rescanLabel")
+    m.manualRing = m.top.findNode("manualRing")
     m.manualBg = m.top.findNode("manualBg")
-    m.manualBorder = m.top.findNode("manualBorder")
+    m.manualLabel = m.top.findNode("manualLabel")
 
     m.liveVideo = m.top.findNode("liveVideo")
     m.bufferingOverlay = m.top.findNode("bufferingOverlay")
@@ -23,10 +26,13 @@ sub init()
     m.hudPhaseBg = m.top.findNode("hudPhaseBg")
     m.hudPhaseLabel = m.top.findNode("hudPhaseLabel")
 
+    m.hudResyncRing = m.top.findNode("hudResyncRing")
     m.hudResyncBg = m.top.findNode("hudResyncBg")
     m.hudResyncLabel = m.top.findNode("hudResyncLabel")
+    m.hudAudioRing = m.top.findNode("hudAudioRing")
     m.hudAudioBg = m.top.findNode("hudAudioBg")
     m.hudAudioLabel = m.top.findNode("hudAudioLabel")
+    m.hudSwitchRing = m.top.findNode("hudSwitchRing")
     m.hudSwitchBg = m.top.findNode("hudSwitchBg")
     m.hudSwitchLabel = m.top.findNode("hudSwitchLabel")
 
@@ -46,8 +52,8 @@ sub init()
     m.latestHostInfo = invalid
     m.sourceChoices = []
 
-    ' Focus state tracking
-    m.pickerFocusZone = "list" ' "list" | "rescan" | "manual"
+    ' Focus state tracking: start on Rescan button until hosts populate
+    m.pickerFocusZone = "rescan" ' "list" | "rescan" | "manual"
     m.hudVisible = true
     m.hudBtnIndex = 0 ' 0 = Resync, 1 = Audio/Input, 2 = Switch PC
 
@@ -64,15 +70,27 @@ sub init()
     m.switchTask = invalid
     m.manualDialog = invalid
 
-    updatePickerButtonVisuals()
+    applyPickerFocus()
     updateHudButtonVisuals()
-    m.hostList.SetFocus(true)
     startDiscoveryScan()
 end sub
 
 ' =========================================================
 ' DISCOVERY & PICKER VIEW
 ' =========================================================
+
+sub applyPickerFocus()
+    if m.manualDialog <> invalid then return
+    if not m.pickerGroup.visible then return
+
+    if m.pickerFocusZone = "list" and m.hosts.Count() > 0
+        m.hostList.SetFocus(true)
+    else
+        if m.pickerFocusZone = "list" then m.pickerFocusZone = "rescan"
+        m.pickerButtonsFocusTarget.SetFocus(true)
+    end if
+    updatePickerButtonVisuals()
+end sub
 
 sub startDiscoveryScan()
     if m.discoveryTask <> invalid
@@ -101,9 +119,8 @@ sub onScanDone()
     if m.hosts.Count() = 0
         m.emptyGroup.visible = true
         if m.pickerGroup.visible
-            m.pickerFocusZone = "rescan"
-            updatePickerButtonVisuals()
-            m.top.SetFocus(true)
+            if m.pickerFocusZone = "list" then m.pickerFocusZone = "rescan"
+            applyPickerFocus()
         end if
     else
         m.emptyGroup.visible = false
@@ -115,7 +132,20 @@ sub onHostsUpdated()
     hosts = m.discoveryTask.hosts
     if type(hosts) <> "roArray" then return
 
+    hadHosts = (m.hosts.Count() > 0)
     m.hosts = hosts
+    m.hostList.content = buildHostListContent(hosts)
+
+    if hosts.Count() > 0
+        m.emptyGroup.visible = false
+        if not hadHosts and m.pickerGroup.visible and m.manualDialog = invalid
+            m.pickerFocusZone = "list"
+            applyPickerFocus()
+        end if
+    end if
+end sub
+
+function buildHostListContent(hosts as object) as object
     root = CreateObject("roSGNode", "ContentNode")
     for each h in hosts
         node = CreateObject("roSGNode", "ContentNode")
@@ -130,17 +160,8 @@ sub onHostsUpdated()
         })
         root.appendChild(node)
     end for
-
-    m.hostList.content = root
-    if hosts.Count() > 0
-        m.emptyGroup.visible = false
-        if m.pickerGroup.visible and m.pickerFocusZone = "rescan"
-            m.pickerFocusZone = "list"
-            updatePickerButtonVisuals()
-            m.hostList.SetFocus(true)
-        end if
-    end if
-end sub
+    return root
+end function
 
 sub onHostSelected()
     idx = m.hostList.itemSelected
@@ -152,10 +173,11 @@ end sub
 sub openManualIpDialog()
     dlg = CreateObject("roSGNode", "KeyboardDialog")
     dlg.title = "Add DeckWrite Computer"
-    dlg.message = ["Enter PC IP address or IP:port (example: 192.168.1.42:3000)"]
+    dlg.message = "Enter PC IP address or IP:port (example: 192.168.1.42:3000)"
+    dlg.text = ""
     dlg.buttons = ["Connect", "Cancel"]
-    dlg.keyboard.textEditBox.hintText = "192.168.1.42:3000"
     dlg.observeField("buttonSelected", "onManualDialogButton")
+    dlg.observeField("wasClosed", "onManualDialogClosed")
     m.manualDialog = dlg
     m.top.dialog = dlg
 end sub
@@ -164,8 +186,11 @@ sub onManualDialogButton()
     if m.manualDialog = invalid then return
     btnIdx = m.manualDialog.buttonSelected
     entered = m.manualDialog.text
-    m.manualDialog.close = true
+    dlg = m.manualDialog
     m.manualDialog = invalid
+    dlg.close = true
+    m.top.dialog = invalid
+    applyPickerFocus()
 
     if btnIdx = 0 and entered <> invalid and entered.Trim() <> ""
         m.scanStatusLabel.text = "Connecting to " + entered.Trim() + "..."
@@ -177,6 +202,16 @@ sub onManualDialogButton()
     end if
 end sub
 
+sub onManualDialogClosed()
+    if m.manualDialog <> invalid
+        m.manualDialog = invalid
+    end if
+    if m.top.dialog <> invalid
+        m.top.dialog = invalid
+    end if
+    applyPickerFocus()
+end sub
+
 sub onManualProbeResult()
     if m.manualTask = invalid then return
     res = m.manualTask.manualResult
@@ -185,28 +220,13 @@ sub onManualProbeResult()
     if res.ok = true and type(res.host) = "roAssociativeArray"
         hostObj = res.host
         m.scanStatusLabel.text = "Connected to " + hostObj.friendlyName
-        ' Add to list if not already present
         exists = false
         for each h in m.hosts
             if h.baseUrl = hostObj.baseUrl then exists = true
         end for
         if not exists
             m.hosts.Push(hostObj)
-            root = CreateObject("roSGNode", "ContentNode")
-            for each h in m.hosts
-                node = CreateObject("roSGNode", "ContentNode")
-                node.title = h.friendlyName
-                node.description = h.metaLine
-                node.addFields({
-                    phase: h.phase,
-                    captureReady: h.captureReady,
-                    subInfo: h.subInfo,
-                    baseUrl: h.baseUrl,
-                    hlsUrl: h.hlsUrl
-                })
-                root.appendChild(node)
-            end for
-            m.hostList.content = root
+            m.hostList.content = buildHostListContent(m.hosts)
             m.emptyGroup.visible = false
         end if
         openPlayerForHost(hostObj)
@@ -214,28 +234,33 @@ sub onManualProbeResult()
         errMsg = "Could not connect to DeckWrite computer."
         if type(res.error) = "roString" and res.error <> "" then errMsg = res.error
         m.scanStatusLabel.text = errMsg
+        applyPickerFocus()
     end if
 end sub
 
 sub updatePickerButtonVisuals()
     if m.pickerFocusZone = "rescan"
+        m.rescanRing.visible = true
         m.rescanBg.color = "#10B981"
-        m.rescanBorder.color = "#6EE7B7"
-        m.top.findNode("rescanLabel").color = "#0B0D10"
+        m.rescanLabel.color = "#06130E"
+        m.rescanLabel.text = ">  Rescan Network"
     else
-        m.rescanBg.color = "#181C24"
-        m.rescanBorder.color = "#334155"
-        m.top.findNode("rescanLabel").color = "#F8FAFC"
+        m.rescanRing.visible = false
+        m.rescanBg.color = "#141923"
+        m.rescanLabel.color = "#CBD5E1"
+        m.rescanLabel.text = "Rescan Network"
     end if
 
     if m.pickerFocusZone = "manual"
+        m.manualRing.visible = true
         m.manualBg.color = "#10B981"
-        m.manualBorder.color = "#6EE7B7"
-        m.top.findNode("manualLabel").color = "#0B0D10"
+        m.manualLabel.color = "#06130E"
+        m.manualLabel.text = ">  Add PC IP Manually"
     else
-        m.manualBg.color = "#181C24"
-        m.manualBorder.color = "#334155"
-        m.top.findNode("manualLabel").color = "#F8FAFC"
+        m.manualRing.visible = false
+        m.manualBg.color = "#141923"
+        m.manualLabel.color = "#CBD5E1"
+        m.manualLabel.text = "Add PC IP Manually"
     end if
 end sub
 
@@ -287,13 +312,10 @@ sub closePlayerToPicker()
 
     if m.hosts.Count() > 0
         m.pickerFocusZone = "list"
-        updatePickerButtonVisuals()
-        m.hostList.SetFocus(true)
     else
         m.pickerFocusZone = "rescan"
-        updatePickerButtonVisuals()
-        m.top.SetFocus(true)
     end if
+    applyPickerFocus()
 end sub
 
 sub startHostPollTask(baseUrl as string)
@@ -315,11 +337,12 @@ sub startVideoPlayback()
     m.reconnectTimer.control = "stop"
 
     m.bufferingTitle.text = "Connecting Live Capture Feed + Audio..."
-    m.bufferingSubtitle.text = "Waiting for " + m.selectedHost.friendlyName + " H.264 + AAC stream..."
+    m.bufferingSubtitle.text = "Waiting for " + m.selectedHost.friendlyName + " H.264 + 48kHz AAC stream..."
     m.bufferingOverlay.visible = true
 
     content = CreateObject("roSGNode", "ContentNode")
-    cacheBust = CreateObject("roTimespan").TotalMilliseconds().ToStr()
+    ts = CreateObject("roTimespan")
+    cacheBust = StrI(ts.TotalMilliseconds()).Trim()
     content.url = m.selectedHost.hlsUrl + "?t=" + cacheBust
     content.streamFormat = "hls"
     content.live = true
@@ -335,15 +358,18 @@ end sub
 sub onVideoStateChanged()
     st = m.liveVideo.state
     if st = "playing"
-        ' Re-assert unmuted audio output once decoder attaches
         m.liveVideo.mute = false
         m.bufferingOverlay.visible = false
         m.reconnectTimer.control = "stop"
     else if st = "buffering"
         m.bufferingOverlay.visible = true
     else if st = "error" or st = "finished"
+        errDetail = ""
+        if m.liveVideo.errorMsg <> invalid and m.liveVideo.errorMsg <> ""
+            errDetail = " (" + m.liveVideo.errorMsg + ")"
+        end if
         m.bufferingTitle.text = "Reconnecting Live Capture Feed + Audio..."
-        m.bufferingSubtitle.text = "Syncing stream from " + m.selectedHost.friendlyName + "..."
+        m.bufferingSubtitle.text = "Syncing stream from " + m.selectedHost.friendlyName + errDetail
         m.bufferingOverlay.visible = true
         m.reconnectTimer.control = "stop"
         m.reconnectTimer.control = "start"
@@ -420,7 +446,7 @@ function formatClock(totalSec as integer) as string
 end function
 
 function pad2(n as integer) as string
-    s = n.ToStr()
+    s = StrI(n).Trim()
     if Len(s) < 2 then return "0" + s
     return s
 end function
@@ -453,17 +479,21 @@ end sub
 
 sub updateHudButtonVisuals()
     buttons = [
-        { bg: m.hudResyncBg, lbl: m.hudResyncLabel },
-        { bg: m.hudAudioBg, lbl: m.hudAudioLabel },
-        { bg: m.hudSwitchBg, lbl: m.hudSwitchLabel }
+        { ring: m.hudResyncRing, bg: m.hudResyncBg, lbl: m.hudResyncLabel, text: "Resync Live A/V" },
+        { ring: m.hudAudioRing,  bg: m.hudAudioBg,  lbl: m.hudAudioLabel,  text: "Audio / Capture Input" },
+        { ring: m.hudSwitchRing, bg: m.hudSwitchBg, lbl: m.hudSwitchLabel, text: "Switch Computer" }
     ]
     for i = 0 to buttons.Count() - 1
         if i = m.hudBtnIndex
+            buttons[i].ring.visible = true
             buttons[i].bg.color = "#10B981"
-            buttons[i].lbl.color = "#0B0D10"
+            buttons[i].lbl.color = "#06130E"
+            buttons[i].lbl.text = ">  " + buttons[i].text
         else
-            buttons[i].bg.color = "#181C24"
-            buttons[i].lbl.color = "#F8FAFC"
+            buttons[i].ring.visible = false
+            buttons[i].bg.color = "#141923"
+            buttons[i].lbl.color = "#CBD5E1"
+            buttons[i].lbl.text = buttons[i].text
         end if
     end for
 end sub
@@ -520,9 +550,9 @@ sub openSourceSwitcher()
     else
         itemInfo = CreateObject("roSGNode", "ContentNode")
         if browserRecent
-            itemInfo.title = "Browser Capture Active on PC — Resync Stream"
+            itemInfo.title = "Browser Capture Active on PC - Resync Stream"
         else
-            itemInfo.title = "No Direct Hardware Capture Card Detected on PC — Resync Stream"
+            itemInfo.title = "No Direct Hardware Capture Card Detected on PC - Resync Stream"
         end if
         listRoot.appendChild(itemInfo)
         m.sourceChoices.Push({ kind: "resync" })
@@ -614,34 +644,39 @@ function onKeyEvent(key as string, press as boolean) as boolean
             if key = "down"
                 if m.hosts.Count() = 0 or m.hostList.itemFocused >= m.hosts.Count() - 1
                     m.pickerFocusZone = "rescan"
-                    updatePickerButtonVisuals()
-                    m.top.SetFocus(true)
+                    applyPickerFocus()
                     return true
                 end if
+            else if key = "right" or key = "left"
+                m.pickerFocusZone = "rescan"
+                applyPickerFocus()
+                return true
             end if
         else if m.pickerFocusZone = "rescan"
             if key = "right"
                 m.pickerFocusZone = "manual"
-                updatePickerButtonVisuals()
+                applyPickerFocus()
+                return true
+            else if key = "left"
+                m.pickerFocusZone = "manual"
+                applyPickerFocus()
                 return true
             else if key = "up" and m.hosts.Count() > 0
                 m.pickerFocusZone = "list"
-                updatePickerButtonVisuals()
-                m.hostList.SetFocus(true)
+                applyPickerFocus()
                 return true
             else if key = "OK"
                 startDiscoveryScan()
                 return true
             end if
         else if m.pickerFocusZone = "manual"
-            if key = "left"
+            if key = "left" or key = "right"
                 m.pickerFocusZone = "rescan"
-                updatePickerButtonVisuals()
+                applyPickerFocus()
                 return true
             else if key = "up" and m.hosts.Count() > 0
                 m.pickerFocusZone = "list"
-                updatePickerButtonVisuals()
-                m.hostList.SetFocus(true)
+                applyPickerFocus()
                 return true
             else if key = "OK"
                 openManualIpDialog()

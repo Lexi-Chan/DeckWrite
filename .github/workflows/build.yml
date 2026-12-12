@@ -162,7 +162,7 @@ jobs:
           node scripts/build-crossplatform.mjs --mobile
           ls -lh dist-deb/
 
-      - name: Upload Mobile & Roku artifacts
+      - name: Upload Mobile Remote artifacts
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-mobile-remote
@@ -173,11 +173,53 @@ jobs:
             dist-deb/deckwrite-remote_*_iphoneos-arm64.deb
             dist-deb/deckwrite-remote-*-android-source.zip
             dist-deb/deckwrite-remote-*-ios-source.zip
+
+  build-roku:
+    name: Build DeckCast Roku (.zip / .pkg)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Generate Roku icons and package sideload ZIP
+        run: |
+          npm run build:roku
+          python3 -c '
+          import glob, sys, zipfile
+          zips = sorted(glob.glob("dist-deb/deckcast-*-roku.zip"))
+          assert zips, "No Roku zip produced"
+          with zipfile.ZipFile(zips[0]) as zf:
+              names = set(zf.namelist())
+              for req in ("manifest", "source/main.brs", "components/MainScene.xml", "components/MainScene.brs", "images/channel_focus_hd.png", "images/splash_fhd.png"):
+                  assert req in names, f"Missing {req} at ZIP root"
+          print("Verified Roku package:", zips[0])
+          '
+
+      - name: Sign Roku .pkg (optional, requires ROKU_DEV_* secrets)
+        env:
+          ROKU_DEV_TARGET: ${{ secrets.ROKU_DEV_TARGET }}
+          ROKU_DEV_PASSWORD: ${{ secrets.ROKU_DEV_PASSWORD }}
+          ROKU_PKG_PASSWORD: ${{ secrets.ROKU_PKG_PASSWORD }}
+        run: |
+          node scripts/package-roku-pkg.mjs
+          ls -lh dist-deb/
+
+      - name: Upload DeckCast Roku artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: deckcast-roku
+          path: |
             dist-deb/deckcast-*-roku.zip
+            dist-deb/deckcast-*.pkg
 
   publish-release:
     name: Publish Cross-Platform GitHub Release
-    needs: [build, build-windows, build-macos, build-mobile]
+    needs: [build, build-windows, build-macos, build-mobile, build-roku]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
@@ -211,6 +253,13 @@ jobs:
           name: deckwrite-mobile-remote
           path: release-assets
 
+      - name: Download DeckCast Roku artifacts
+        if: needs.build-roku.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: deckcast-roku
+          path: release-assets
+
       - name: List release assets
         run: ls -lh release-assets
 
@@ -224,11 +273,12 @@ jobs:
 
   build-pages:
     name: Build Jekyll APT + Cydia/Zebra/Sileo Site
-    needs: [build, build-mobile]
+    needs: [build, build-mobile, build-roku]
     if: >-
+      always() &&
       github.event_name != 'pull_request' &&
       needs.build.result == 'success' &&
-      needs.build-mobile.result == 'success'
+      (needs.build-mobile.result == 'success' || needs.build-roku.result == 'success')
     outputs:
       enabled: ${{ steps.pages_check.outputs.enabled }}
     runs-on: ubuntu-latest
@@ -262,9 +312,17 @@ jobs:
           path: dist-deb
 
       - name: Download Mobile .deb, .ipa & .apk artifacts
+        if: needs.build-mobile.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: deckwrite-mobile-remote
+          path: dist-deb
+
+      - name: Download DeckCast Roku artifacts
+        if: needs.build-roku.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: deckcast-roku
           path: dist-deb
 
       - name: Generate Debian APT & Cydia/Zebra/Sileo repository inside docs/

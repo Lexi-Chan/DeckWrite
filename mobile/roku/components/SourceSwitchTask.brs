@@ -49,7 +49,7 @@ sub runAction()
             m.top.actionResult = { ok: true, message: "Updated capture stream.", reloadStream: reloadStream }
             return
         end if
-        errMsg = "Request failed (" + code.ToStr() + ")"
+        errMsg = "Request failed (" + StrI(code).Trim() + ")"
         if type(parsed) = "roAssociativeArray" and type(parsed.error) = "roString"
             errMsg = parsed.error
         end if

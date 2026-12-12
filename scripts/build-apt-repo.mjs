@@ -516,7 +516,12 @@ if (opts.includeDownloads) {
   const dlDir = path.join(opts.outDir, 'downloads');
   fs.mkdirSync(dlDir, { recursive: true });
   for (const f of fs.readdirSync(opts.debDir)) {
-    if (f.endsWith('.ipa') || f.endsWith('.apk') || /^deckcast-.*-roku\.zip$/.test(f)) {
+    if (
+      f.endsWith('.ipa') ||
+      f.endsWith('.apk') ||
+      /^deckcast-.*-roku\.zip$/.test(f) ||
+      /^deckcast-.*\.pkg$/.test(f)
+    ) {
       const src = path.join(opts.debDir, f);
       fs.copyFileSync(src, path.join(dlDir, f));
       const h = hashesForBuffer(fs.readFileSync(src));

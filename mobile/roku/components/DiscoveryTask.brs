@@ -12,11 +12,11 @@ sub executeDiscovery()
     m.foundByUrl = {}
     m.orderedHosts = []
 
-    ' 1. Probe previously connected / manually saved DeckWrite computers first
+    ' 1. Probe previously connected / saved DeckWrite computers first
     m.top.statusText = "Checking saved DeckWrite computers..."
     savedUrls = loadSavedHosts()
     if savedUrls.Count() > 0
-        probeUrlList(savedUrls, "Saved", 700)
+        probeUrlList(savedUrls, "Saved", 800)
     end if
 
     ' 2. UPnP SSDP UDP multicast discovery (239.255.255.250:1900)
@@ -32,15 +32,15 @@ sub executeDiscovery()
         m.top.statusText = "Scanning " + prefix + ".x for DeckWrite computers..."
         candidateUrls = []
         for octet = 1 to 254
-            candidateUrls.Push("http://" + prefix + "." + octet.ToStr() + ":3000/upnp/device.xml")
+            candidateUrls.Push("http://" + prefix + "." + StrI(octet).Trim() + ":3000/upnp/device.xml")
         end for
-        probeXmlUrlListBatched(candidateUrls, "LAN Scan", 28, 650)
+        probeXmlUrlListBatched(candidateUrls, "LAN Scan", 42, 450)
     end for
 
     if m.orderedHosts.Count() = 0
-        m.top.statusText = "No DeckWrite computers found yet. Ensure DeckWrite is running or add IP manually."
+        m.top.statusText = "No DeckWrite computers found yet. Ensure DeckWrite is running or add PC IP manually."
     else
-        m.top.statusText = "Found " + m.orderedHosts.Count().ToStr() + " DeckWrite computer(s). Press OK to watch live with audio."
+        m.top.statusText = "Found " + StrI(m.orderedHosts.Count()).Trim() + " DeckWrite computer(s). Press OK to watch live with audio."
     end if
     m.top.scanDone = true
 end sub
@@ -63,7 +63,11 @@ sub handleManualProbe(rawInput as string)
     end if
 
     xmlUrl = normalized + "/upnp/device.xml"
-    hostObj = fetchDeckWriteHost(xmlUrl, "Manual IP", 2000)
+    hostObj = fetchDeckWriteHost(xmlUrl, "Manual IP", 2500)
+    if hostObj = invalid
+        hostObj = fetchDeckWriteHostByInfo(normalized, "Manual IP", 2500)
+    end if
+
     if hostObj <> invalid
         saveHostToRegistry(hostObj.baseUrl)
         m.top.manualResult = { ok: true, host: hostObj, error: "" }
@@ -74,6 +78,7 @@ end sub
 
 function loadSavedHosts() as object
     sec = CreateObject("roRegistrySection", "DeckCast")
+    if sec = invalid then return []
     raw = sec.Read("saved_hosts")
     if raw = invalid or raw = "" then return []
     parsed = ParseJson(raw)
@@ -83,6 +88,8 @@ end function
 
 sub saveHostToRegistry(baseUrl as string)
     if baseUrl = "" then return
+    sec = CreateObject("roRegistrySection", "DeckCast")
+    if sec = invalid then return
     existing = loadSavedHosts()
     nextList = [baseUrl]
     for each item in existing
@@ -90,7 +97,6 @@ sub saveHostToRegistry(baseUrl as string)
             nextList.Push(item)
         end if
     end for
-    sec = CreateObject("roRegistrySection", "DeckCast")
     sec.Write("saved_hosts", FormatJson(nextList))
     sec.Flush()
 end sub
@@ -127,10 +133,17 @@ function runSsdpSearch() as object
 
     port = CreateObject("roMessagePort")
     sock.setMessagePort(port)
-    sock.bindToLocalPort(0)
-    sock.setSendToAddress("239.255.255.250:1900")
-    sock.setBroadcast(true)
-    sock.notifyReadable(true)
+
+    bindAddr = CreateObject("roSocketAddress")
+    bindAddr.SetPort(0)
+    sock.Bind(bindAddr)
+
+    ssdpAddr = CreateObject("roSocketAddress")
+    ssdpAddr.SetHostName("239.255.255.250")
+    ssdpAddr.SetPort(1900)
+    sock.SetSendToAddress(ssdpAddr)
+    sock.SetBroadcast(true)
+    sock.NotifyReadable(true)
 
     crlf = Chr(13) + Chr(10)
     targets = [
@@ -144,11 +157,11 @@ function runSsdpSearch() as object
 
     deadline = CreateObject("roTimespan")
     deadline.Mark()
-    while deadline.TotalMilliseconds() < 1250
-        msg = wait(180, port)
+    while deadline.TotalMilliseconds() < 1200
+        msg = wait(150, port)
         if type(msg) = "roSocketEvent"
-            if sock.isReadable()
-                data = sock.receiveStr(4096)
+            if sock.IsReadable()
+                data = sock.ReceiveStr(4096)
                 if data <> invalid and data <> ""
                     loc = parseHeaderValue(data, "LOCATION")
                     if loc <> "" and not seen.DoesExist(loc)
@@ -160,7 +173,7 @@ function runSsdpSearch() as object
         end if
     end while
 
-    sock.close()
+    sock.Close()
     return locations
 end function
 
@@ -209,7 +222,7 @@ sub probeXmlUrlListBatched(xmlUrls as object, sourceLabel as string, batchSize a
                 xfer.SetMessagePort(port)
                 xfer.RetainBodyOnError(false)
                 if xfer.AsyncGetToString()
-                    idStr = Mid(Str(xfer.GetIdentity()), 2)
+                    idStr = StrI(xfer.GetIdentity()).Trim()
                     transfers[idStr] = { xfer: xfer, url: url }
                     activeCount = activeCount + 1
                 end if
@@ -219,9 +232,9 @@ sub probeXmlUrlListBatched(xmlUrls as object, sourceLabel as string, batchSize a
         timer = CreateObject("roTimespan")
         timer.Mark()
         while activeCount > 0 and timer.TotalMilliseconds() < timeoutMs
-            msg = wait(80, port)
+            msg = wait(60, port)
             if type(msg) = "roUrlEvent"
-                idStr = Mid(Str(msg.GetSourceIdentity()), 2)
+                idStr = StrI(msg.GetSourceIdentity()).Trim()
                 if transfers.DoesExist(idStr)
                     entry = transfers[idStr]
                     transfers.Delete(idStr)
@@ -261,6 +274,38 @@ function fetchDeckWriteHost(xmlUrl as string, sourceLabel as string, timeoutMs a
     return invalid
 end function
 
+function fetchDeckWriteHostByInfo(baseUrl as string, sourceLabel as string, timeoutMs as integer) as object
+    xfer = CreateObject("roUrlTransfer")
+    if xfer = invalid then return invalid
+    port = CreateObject("roMessagePort")
+    xfer.SetUrl(baseUrl + "/api/remote/info")
+    xfer.SetMessagePort(port)
+    if not xfer.AsyncGetToString() then return invalid
+
+    msg = wait(timeoutMs, port)
+    if type(msg) = "roUrlEvent" and msg.GetResponseCode() = 200
+        parsed = ParseJson(msg.GetString())
+        if type(parsed) = "roAssociativeArray" and type(parsed.capabilities) = "roAssociativeArray"
+            friendlyName = "DeckWrite (" + extractHostPort(baseUrl) + ")"
+            hostOs = "Computer"
+            hostname = ""
+            if type(parsed.upnp) = "roAssociativeArray" and type(parsed.upnp.friendlyName) = "roString"
+                friendlyName = parsed.upnp.friendlyName
+            end if
+            if type(parsed.capabilities.hostOs) = "roString"
+                hostOs = formatHostOs(parsed.capabilities.hostOs)
+            end if
+            if type(parsed.capabilities.hostname) = "roString"
+                hostname = parsed.capabilities.hostname
+            end if
+            return buildHostObjectFromInfo(baseUrl, friendlyName, hostOs, hostname, "", "/api/remote/roku/stream.m3u8", sourceLabel, parsed)
+        end if
+    else
+        xfer.AsyncCancel()
+    end if
+    return invalid
+end function
+
 function parseDeckWriteXmlAndInfo(xmlBody as string, xmlUrl as string, sourceLabel as string) as object
     if xmlBody = invalid or xmlBody = "" then return invalid
     xml = CreateObject("roXMLElement")
@@ -280,10 +325,9 @@ function parseDeckWriteXmlAndInfo(xmlBody as string, xmlUrl as string, sourceLab
     isDeckWrite = (LCase(meta.manufacturer) = "deckwrite") or (Instr(1, LCase(meta.friendlyName), "deckwrite") > 0)
     if not isDeckWrite then return invalid
 
-    baseUrl = meta.apiBase
-    if baseUrl = ""
-        baseUrl = extractBaseUrl(xmlUrl)
-    end if
+    ' Always prefer the exact HTTP base URL that responded to us so LAN routing matches
+    baseUrl = extractBaseUrl(xmlUrl)
+    if baseUrl = "" then baseUrl = meta.apiBase
     while Right(baseUrl, 1) = "/"
         baseUrl = Left(baseUrl, Len(baseUrl) - 1)
     end while
@@ -297,50 +341,57 @@ function parseDeckWriteXmlAndInfo(xmlBody as string, xmlUrl as string, sourceLab
     end if
 
     osPretty = formatHostOs(meta.hostOs)
-    phase = "idle"
-    captureReady = false
-    subInfo = "Press OK to Watch Live A/V"
-    driveLabel = ""
+    parsedInfo = invalid
 
-    ' Fetch /api/remote/info for live status & capture device labels
     infoXfer = CreateObject("roUrlTransfer")
     if infoXfer <> invalid
         infoPort = CreateObject("roMessagePort")
         infoXfer.SetUrl(baseUrl + "/api/remote/info")
         infoXfer.SetMessagePort(infoPort)
         if infoXfer.AsyncGetToString()
-            imsg = wait(900, infoPort)
+            imsg = wait(950, infoPort)
             if type(imsg) = "roUrlEvent" and imsg.GetResponseCode() = 200
-                parsed = ParseJson(imsg.GetString())
-                if type(parsed) = "roAssociativeArray"
-                    if type(parsed.jobState) = "roAssociativeArray" and type(parsed.jobState.phase) = "roString"
-                        phase = parsed.jobState.phase
-                    end if
-                    if type(parsed.capabilities) = "roAssociativeArray"
-                        vids = parsed.capabilities.linuxVideoDevices
-                        auds = parsed.capabilities.linuxAudioDevices
-                        hasHw = (type(vids) = "roArray" and vids.Count() > 0)
-                        hasAudio = (type(auds) = "roArray" and auds.Count() > 0)
-                        hasBrowser = false
-                        if type(parsed.browserDevices) = "roAssociativeArray" and type(parsed.browserDevices.videoDevices) = "roArray"
-                            hasBrowser = (parsed.browserDevices.videoDevices.Count() > 0)
-                        end if
-                        captureReady = hasHw or hasBrowser
-                        if hasHw and hasAudio
-                            subInfo = "HW Video + Audio Ready"
-                        else if hasHw
-                            subInfo = "HW Video Capture Ready"
-                        else if hasBrowser
-                            subInfo = "Browser Capture Ready"
-                        end if
-                        drives = parsed.capabilities.opticalDrives
-                        if type(drives) = "roArray" and drives.Count() > 0 and type(drives[0].device) = "roString"
-                            driveLabel = drives[0].device
-                        end if
-                    end if
-                end if
+                p = ParseJson(imsg.GetString())
+                if type(p) = "roAssociativeArray" then parsedInfo = p
             else
                 infoXfer.AsyncCancel()
+            end if
+        end if
+    end if
+
+    return buildHostObjectFromInfo(baseUrl, meta.friendlyName, osPretty, meta.hostname, meta.udn, meta.previewHlsPath, sourceLabel, parsedInfo)
+end function
+
+function buildHostObjectFromInfo(baseUrl as string, friendlyName as string, osPretty as string, hostname as string, udn as string, hlsPath as string, sourceLabel as string, parsed as object) as object
+    phase = "idle"
+    captureReady = false
+    subInfo = "Press OK to Watch Live A/V"
+    driveLabel = ""
+
+    if type(parsed) = "roAssociativeArray"
+        if type(parsed.jobState) = "roAssociativeArray" and type(parsed.jobState.phase) = "roString"
+            phase = parsed.jobState.phase
+        end if
+        if type(parsed.capabilities) = "roAssociativeArray"
+            vids = parsed.capabilities.linuxVideoDevices
+            auds = parsed.capabilities.linuxAudioDevices
+            hasHw = (type(vids) = "roArray" and vids.Count() > 0)
+            hasAudio = (type(auds) = "roArray" and auds.Count() > 0)
+            hasBrowser = false
+            if type(parsed.browserDevices) = "roAssociativeArray" and type(parsed.browserDevices.videoDevices) = "roArray"
+                hasBrowser = (parsed.browserDevices.videoDevices.Count() > 0)
+            end if
+            captureReady = hasHw or hasBrowser
+            if hasHw and hasAudio
+                subInfo = "HW Video + Audio Ready"
+            else if hasHw
+                subInfo = "HW Video Capture Ready"
+            else if hasBrowser
+                subInfo = "Browser Capture Ready"
+            end if
+            drives = parsed.capabilities.opticalDrives
+            if type(drives) = "roArray" and drives.Count() > 0 and type(drives[0].device) = "roString"
+                driveLabel = drives[0].device
             end if
         end if
     end if
@@ -351,16 +402,16 @@ function parseDeckWriteXmlAndInfo(xmlBody as string, xmlUrl as string, sourceLab
 
     return {
         baseUrl: baseUrl,
-        friendlyName: meta.friendlyName,
+        friendlyName: friendlyName,
         hostOs: osPretty,
-        hostname: meta.hostname,
-        udn: meta.udn,
+        hostname: hostname,
+        udn: udn,
         source: sourceLabel,
         phase: phase,
         captureReady: captureReady,
         subInfo: subInfo,
         metaLine: metaLine,
-        hlsUrl: baseUrl + meta.previewHlsPath
+        hlsUrl: baseUrl + hlsPath
     }
 end function
 
@@ -423,7 +474,6 @@ sub registerFoundHost(hostObj as object)
     m.orderedHosts.Push(hostObj)
     saveHostToRegistry(hostObj.baseUrl)
 
-    ' Emit fresh array copy so MainScene updates MarkupList immediately as hosts appear
     out = []
     for each h in m.orderedHosts
         out.Push(h)

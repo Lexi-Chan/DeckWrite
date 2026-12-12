@@ -1,13 +1,15 @@
 sub init()
+    m.focusFrameBg = m.top.findNode("focusFrameBg")
     m.cardBg = m.top.findNode("cardBg")
-    m.cardBorderTop = m.top.findNode("cardBorderTop")
-    m.cardBorderBottom = m.top.findNode("cardBorderBottom")
     m.accentBar = m.top.findNode("accentBar")
     m.nameLabel = m.top.findNode("nameLabel")
     m.metaLabel = m.top.findNode("metaLabel")
     m.statusBg = m.top.findNode("statusBg")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.watchPillBg = m.top.findNode("watchPillBg")
     m.captureHintLabel = m.top.findNode("captureHintLabel")
+    m.subInfoText = "Press OK to Watch Live A/V"
+    onFocusChanged()
 end sub
 
 sub onContentChanged()
@@ -44,24 +46,37 @@ sub onContentChanged()
     end if
 
     if item.subInfo <> invalid and item.subInfo <> ""
-        m.captureHintLabel.text = item.subInfo
+        m.subInfoText = item.subInfo
     else
-        m.captureHintLabel.text = "Press OK to Watch Live A/V"
+        m.subInfoText = "Press OK to Watch Live A/V"
     end if
+    onFocusChanged()
 end sub
 
 sub onFocusChanged()
-    focused = m.top.itemHasFocus
-    fp = m.top.focusPercent
-    if focused or fp > 0.5
-        m.cardBg.color = "#1A2230"
-        m.cardBorderTop.color = "#10B981"
-        m.cardBorderBottom.color = "#10B981"
-        m.captureHintLabel.color = "#FFFFFF"
+    focused = (m.top.itemHasFocus = true) or (m.top.focusPercent > 0.5)
+    if focused
+        m.focusFrameBg.visible = true
+        m.focusFrameBg.color = "#FFFFFF"
+        m.cardBg.color = "#16382E"
+        m.nameLabel.color = "#FFFFFF"
+        m.metaLabel.color = "#D1FAE5"
+        m.watchPillBg.visible = true
+        m.captureHintLabel.translation = [1460, 68]
+        m.captureHintLabel.width = 230
+        m.captureHintLabel.horizAlign = "center"
+        m.captureHintLabel.text = ">  WATCH LIVE"
+        m.captureHintLabel.color = "#06130E"
     else
-        m.cardBg.color = "#12151B"
-        m.cardBorderTop.color = "#222834"
-        m.cardBorderBottom.color = "#222834"
+        m.focusFrameBg.visible = false
+        m.cardBg.color = "#11141A"
+        m.nameLabel.color = "#CBD5E1"
+        m.metaLabel.color = "#64748B"
+        m.watchPillBg.visible = false
+        m.captureHintLabel.translation = [1180, 66]
+        m.captureHintLabel.width = 510
+        m.captureHintLabel.horizAlign = "right"
+        m.captureHintLabel.text = m.subInfoText
         m.captureHintLabel.color = "#94A3B8"
     end if
 end sub

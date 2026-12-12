@@ -2137,7 +2137,12 @@ export class DvdRecorderEngine extends EventEmitter {
       !this.previewProcess &&
       Date.now() - this.lastBrowserFrameAt > 2500
     ) {
-      void this.ensureAutoHardwarePreviewForRemote();
+      void this.ensureAutoHardwarePreviewForRemote().then(() => {
+        if (this.isRokuViewerActive()) {
+          void this.ensureRokuHlsActive();
+        }
+      });
+      return;
     }
     void this.ensureRokuHlsActive();
   }
@@ -2192,6 +2197,11 @@ export class DvdRecorderEngine extends EventEmitter {
         chosenBackend,
         true
       );
+      // Give ffmpeg briefly to emit the WebM EBML/Tracks init header before starting HLS
+      const waitEnd = Date.now() + 1200;
+      while (!this.v4l2WebmInitSegment && Date.now() < waitEnd && this.previewProcess) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
     } catch {
       // ignore if capture card busy or absent
     } finally {
@@ -2300,6 +2310,8 @@ export class DvdRecorderEngine extends EventEmitter {
       const commonEncodeArgs = [
         '-vf',
         'scale=848:480:flags=fast_bilinear,format=yuv420p',
+        '-pix_fmt',
+        'yuv420p',
         '-c:v',
         'libx264',
         '-preset',
@@ -2319,13 +2331,17 @@ export class DvdRecorderEngine extends EventEmitter {
         '-sc_threshold',
         '0',
         '-b:v',
-        '2200k',
+        '2000k',
         '-maxrate',
-        '2500k',
+        '2400k',
         '-bufsize',
-        '2500k',
+        '2400k',
+        '-af',
+        'aresample=async=1:first_pts=0',
         '-c:a',
         'aac',
+        '-profile:a',
+        'aac_low',
         '-b:a',
         '128k',
         '-ar',
@@ -2339,7 +2355,7 @@ export class DvdRecorderEngine extends EventEmitter {
         '-hls_list_size',
         '6',
         '-hls_flags',
-        'delete_segments+independent_segments+temp_file',
+        'delete_segments+omit_endlist+temp_file',
         '-hls_segment_filename',
         segPattern,
         playlistPath,
@@ -2351,13 +2367,13 @@ export class DvdRecorderEngine extends EventEmitter {
           [
             '-hide_banner',
             '-loglevel',
-            'error',
+            'warning',
             '-fflags',
             '+nobuffer',
             '-probesize',
-            '32',
+            '32768',
             '-analyzeduration',
-            '0',
+            '250000',
             '-f',
             'webm',
             '-i',
@@ -2372,6 +2388,10 @@ export class DvdRecorderEngine extends EventEmitter {
         if (proc.stdin && proc.stdin.writable) {
           proc.stdin.write(this.v4l2WebmInitSegment);
         }
+        proc.stderr?.on('data', (d: Buffer) => {
+          const line = d.toString('utf8').trim();
+          if (line) this.emit('preview-log', `[Roku HLS] ${line}`);
+        });
         proc.on('error', () => {
           if (this.rokuHlsProc === proc) {
             this.rokuHlsProc = null;
@@ -2427,7 +2447,13 @@ export class DvdRecorderEngine extends EventEmitter {
           [
             '-hide_banner',
             '-loglevel',
-            'error',
+            'warning',
+            '-fflags',
+            '+nobuffer+genpts',
+            '-probesize',
+            '32768',
+            '-analyzeduration',
+            '100000',
             '-use_wallclock_as_timestamps',
             '1',
             '-f',
@@ -2479,6 +2505,10 @@ export class DvdRecorderEngine extends EventEmitter {
           }
         }, 40);
 
+        proc.stderr?.on('data', (d: Buffer) => {
+          const line = d.toString('utf8').trim();
+          if (line) this.emit('preview-log', `[Roku HLS] ${line}`);
+        });
         proc.on('error', () => {
           if (this.rokuHlsProc === proc) {
             this.stopRokuHls();
@@ -2499,14 +2529,21 @@ export class DvdRecorderEngine extends EventEmitter {
 
   public async readRokuPlaylist(): Promise<string | null> {
     this.markRokuViewerActive();
-    const deadline = Date.now() + 5000;
+    const startMs = Date.now();
+    const deadline = startMs + 7500;
     while (Date.now() < deadline) {
       if (this.rokuHlsDir) {
         const m3u8Path = path.join(this.rokuHlsDir, 'stream.m3u8');
         if (fs.existsSync(m3u8Path)) {
           try {
             const content = fs.readFileSync(m3u8Path, 'utf8');
-            if (content.includes('#EXTINF:') && content.includes('.ts')) {
+            const segMatches = content.match(/#EXTINF:/g);
+            const segCount = segMatches ? segMatches.length : 0;
+            // Prefer >= 2 segments for smooth Roku HLS demuxing, or >= 1 after 3.2s
+            if (
+              (segCount >= 2 || (segCount >= 1 && Date.now() - startMs > 3200)) &&
+              content.includes('.ts')
+            ) {
               return content;
             }
           } catch {

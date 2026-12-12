@@ -9,6 +9,8 @@
          SCREEN 1: NETWORK DISCOVERY & DECKWRITE COMPUTER PICKER
          ========================================================= -->
     <Group id="pickerGroup" visible="true">
+      <Group id="pickerButtonsFocusTarget" focusable="true" />
+
       <Rectangle width="1920" height="148" color="#12151B" />
       <Rectangle width="1920" height="2" translation="[0, 148]" color="#222834" />
 
@@ -77,44 +79,44 @@
         />
       </Group>
 
-      <!-- Bottom Action Buttons on Picker -->
-      <Group id="pickerButtonsGroup" translation="[100, 916]">
+      <!-- Bottom Action Buttons on Picker (with 4px bright outer focus rings) -->
+      <Group id="pickerButtonsGroup" translation="[100, 912]">
         <Group id="rescanBtn" translation="[0, 0]">
-          <Rectangle id="rescanBg" width="320" height="68" color="#181C24" />
-          <Rectangle id="rescanBorder" width="320" height="3" translation="[0, 65]" color="#334155" />
+          <Rectangle id="rescanRing" width="348" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
+          <Rectangle id="rescanBg" width="340" height="68" color="#141923" />
           <Label
             id="rescanLabel"
-            width="320"
+            width="340"
             height="68"
             horizAlign="center"
             vertAlign="center"
             text="Rescan Network"
-            color="#F8FAFC"
+            color="#CBD5E1"
             font="font:SmallBoldSystemFont"
           />
         </Group>
 
-        <Group id="manualBtn" translation="[348, 0]">
-          <Rectangle id="manualBg" width="360" height="68" color="#181C24" />
-          <Rectangle id="manualBorder" width="360" height="3" translation="[0, 65]" color="#334155" />
+        <Group id="manualBtn" translation="[368, 0]">
+          <Rectangle id="manualRing" width="388" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
+          <Rectangle id="manualBg" width="380" height="68" color="#141923" />
           <Label
             id="manualLabel"
-            width="360"
+            width="380"
             height="68"
             horizAlign="center"
             vertAlign="center"
             text="Add PC IP Manually"
-            color="#F8FAFC"
+            color="#CBD5E1"
             font="font:SmallBoldSystemFont"
           />
         </Group>
 
         <Label
-          translation="[740, 18]"
-          width="980"
+          translation="[780, 18]"
+          width="940"
           height="36"
           horizAlign="right"
-          text="OK: Watch Live Video + Audio   ·   * Options: Rescan   ·   Back: Exit"
+          text="OK: Select   ·   Left/Right/Down: Buttons   ·   * Options: Rescan"
           color="#64748B"
           font="font:SmallestSystemFont"
         />
@@ -138,14 +140,14 @@
       />
 
       <!-- Center Buffering / Reconnecting Notice -->
-      <Group id="bufferingOverlay" translation="[560, 440]" visible="false">
-        <Rectangle width="800" height="170" color="#12151B" opacity="0.92" />
-        <Rectangle width="800" height="3" color="#10B981" />
+      <Group id="bufferingOverlay" translation="[510, 435]" visible="false">
+        <Rectangle width="900" height="190" color="#12151B" opacity="0.94" />
+        <Rectangle width="900" height="4" color="#10B981" />
         <Label
           id="bufferingTitle"
-          translation="[32, 34]"
-          width="736"
-          height="44"
+          translation="[32, 36]"
+          width="836"
+          height="46"
           horizAlign="center"
           text="Connecting Live Capture Feed + Audio..."
           color="#F8FAFC"
@@ -153,9 +155,10 @@
         />
         <Label
           id="bufferingSubtitle"
-          translation="[32, 92]"
-          width="736"
-          height="42"
+          translation="[32, 94]"
+          width="836"
+          height="64"
+          wrap="true"
           horizAlign="center"
           text="Preparing synchronized H.264 video + 48kHz stereo AAC audio"
           color="#94A3B8"
@@ -165,7 +168,7 @@
 
       <!-- Top + Bottom TV Monitor HUD Overlay (auto-hides, toggle with OK) -->
       <Group id="hudGroup" visible="true">
-        <Rectangle width="1920" height="142" color="#0B0D10" opacity="0.86" />
+        <Rectangle width="1920" height="142" color="#0B0D10" opacity="0.88" />
         <Rectangle width="1920" height="2" translation="[0, 142]" color="#334155" opacity="0.7" />
 
         <Label
@@ -199,59 +202,62 @@
           font="font:SmallestBoldSystemFont"
         />
 
-        <!-- Bottom HUD Bar -->
-        <Group translation="[0, 928]">
-          <Rectangle width="1920" height="152" color="#0B0D10" opacity="0.88" />
+        <!-- Bottom HUD Bar (with 4px bright outer focus rings on active button) -->
+        <Group translation="[0, 924]">
+          <Rectangle width="1920" height="156" color="#0B0D10" opacity="0.90" />
           <Rectangle width="1920" height="2" color="#334155" opacity="0.7" />
 
-          <Group id="hudResyncBtn" translation="[72, 36]">
-            <Rectangle id="hudResyncBg" width="330" height="66" color="#10B981" />
+          <Group id="hudResyncBtn" translation="[72, 38]">
+            <Rectangle id="hudResyncRing" width="358" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
+            <Rectangle id="hudResyncBg" width="350" height="68" color="#141923" />
             <Label
               id="hudResyncLabel"
-              width="330"
-              height="66"
+              width="350"
+              height="68"
               horizAlign="center"
               vertAlign="center"
               text="Resync Live A/V"
-              color="#0B0D10"
+              color="#CBD5E1"
               font="font:SmallBoldSystemFont"
             />
           </Group>
 
-          <Group id="hudAudioBtn" translation="[426, 36]">
-            <Rectangle id="hudAudioBg" width="360" height="66" color="#181C24" />
+          <Group id="hudAudioBtn" translation="[448, 38]">
+            <Rectangle id="hudAudioRing" width="388" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
+            <Rectangle id="hudAudioBg" width="380" height="68" color="#141923" />
             <Label
               id="hudAudioLabel"
-              width="360"
-              height="66"
+              width="380"
+              height="68"
               horizAlign="center"
               vertAlign="center"
               text="Audio / Capture Input"
-              color="#F8FAFC"
+              color="#CBD5E1"
               font="font:SmallBoldSystemFont"
             />
           </Group>
 
-          <Group id="hudSwitchBtn" translation="[810, 36]">
-            <Rectangle id="hudSwitchBg" width="300" height="66" color="#181C24" />
+          <Group id="hudSwitchBtn" translation="[854, 38]">
+            <Rectangle id="hudSwitchRing" width="338" height="76" translation="[-4, -4]" color="#FFFFFF" visible="false" />
+            <Rectangle id="hudSwitchBg" width="330" height="68" color="#141923" />
             <Label
               id="hudSwitchLabel"
-              width="300"
-              height="66"
+              width="330"
+              height="68"
               horizAlign="center"
               vertAlign="center"
               text="Switch Computer"
-              color="#F8FAFC"
+              color="#CBD5E1"
               font="font:SmallBoldSystemFont"
             />
           </Group>
 
           <Label
-            translation="[1140, 50]"
-            width="708"
+            translation="[1208, 52]"
+            width="640"
             height="36"
             horizAlign="right"
-            text="OK: Toggle HUD   ·   * Options: Switch Audio   ·   Back: Computers"
+            text="Left/Right + OK: Action   ·   Up/Down: Hide HUD   ·   Back: PCs"
             color="#94A3B8"
             font="font:SmallestSystemFont"
           />
@@ -285,12 +291,12 @@
         <LabelList
           id="sourceList"
           translation="[48, 144]"
-          itemSize="[1144, 58]"
+          itemSize="[1144, 60]"
           itemSpacing="[0, 8]"
           numRows="8"
-          color="#E2E8F0"
+          color="#CBD5E1"
           focusedColor="#FFFFFF"
-          focusBitmapBlendColor="#10B981"
+          focusBitmapBlendColor="#059669"
         />
 
         <Label
@@ -320,8 +326,8 @@
     </Group>
 
     <!-- Timers -->
-    <Timer id="hudTimer" duration="5" repeat="false" />
-    <Timer id="reconnectTimer" duration="1.6" repeat="false" />
+    <Timer id="hudTimer" duration="6" repeat="false" />
+    <Timer id="reconnectTimer" duration="1.8" repeat="false" />
     <Timer id="toastTimer" duration="3" repeat="false" />
   </children>
 </component>

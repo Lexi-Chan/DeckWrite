@@ -14,10 +14,14 @@ const outDir = path.join(rootDir, 'dist-deb');
 
 const args = new Set(process.argv.slice(2));
 const hasFilter =
-  args.has('--windows') || args.has('--macos') || args.has('--mobile');
+  args.has('--windows') ||
+  args.has('--macos') ||
+  args.has('--mobile') ||
+  args.has('--roku');
 const doWindows = !hasFilter || args.has('--windows');
 const doMacos = !hasFilter || args.has('--macos');
 const doMobile = !hasFilter || args.has('--mobile');
+const doRoku = !hasFilter || args.has('--roku') || args.has('--mobile');
 const bundleNode = args.has('--bundle-node');
 const buildDmg = args.has('--dmg');
 
@@ -694,9 +698,18 @@ if (doMobile) {
     writeZipArchive(iosDir, outIosZip, 'deckwrite-remote-ios');
     console.log(`Built ${outIosZip} (${fs.statSync(outIosZip).size} bytes)`);
   }
+}
 
+// 5. Package DeckCast Roku Channel (sideloadable ZIP with manifest at root)
+if (doRoku) {
   const rokuDir = path.join(rootDir, 'mobile', 'roku');
+  const manifestPath = path.join(rokuDir, 'manifest');
+  const mainBrsPath = path.join(rokuDir, 'source', 'main.brs');
   if (fs.existsSync(rokuDir)) {
+    if (!fs.existsSync(manifestPath) || !fs.existsSync(mainBrsPath)) {
+      console.error('DeckCast Roku channel is missing manifest or source/main.brs.');
+      process.exit(1);
+    }
     const outRokuZip = path.join(
       outDir,
       `deckcast-${pkgVersion}-roku.zip`

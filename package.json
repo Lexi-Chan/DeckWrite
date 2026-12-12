@@ -11,6 +11,7 @@
     "build:windows": "vite build && node scripts/build-crossplatform.mjs --windows",
     "build:macos": "vite build && node scripts/build-crossplatform.mjs --macos",
     "build:ios": "node scripts/build-ios-packages.mjs",
+    "build:roku": "node scripts/generate-roku-assets.mjs && node scripts/build-crossplatform.mjs --roku",
     "build:repo": "node scripts/build-apt-repo.mjs",
     "build:crossplatform": "vite build && node scripts/build-crossplatform.mjs",
     "preview": "vite preview",
