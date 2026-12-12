@@ -162,7 +162,7 @@ jobs:
           node scripts/build-crossplatform.mjs --mobile
           ls -lh dist-deb/
 
-      - name: Upload Mobile Remote artifacts
+      - name: Upload Mobile & Roku artifacts
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-mobile-remote
@@ -173,6 +173,7 @@ jobs:
             dist-deb/deckwrite-remote_*_iphoneos-arm64.deb
             dist-deb/deckwrite-remote-*-android-source.zip
             dist-deb/deckwrite-remote-*-ios-source.zip
+            dist-deb/deckcast-*-roku.zip
 
   publish-release:
     name: Publish Cross-Platform GitHub Release

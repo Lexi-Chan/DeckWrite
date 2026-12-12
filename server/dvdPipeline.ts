@@ -2,6 +2,7 @@ import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -937,11 +938,34 @@ export class DvdRecorderEngine extends EventEmitter {
   private v4l2MjpegDecoderProc: ChildProcess | null = null;
   private v4l2MjpegStarting = false;
   private v4l2MjpegOutBuf = Buffer.alloc(0);
-  private v4l2WebmHeaderChunks: Buffer[] = [];
-  private v4l2HeaderBytes = 0;
+  private v4l2WebmInitSegment: Buffer | null = null;
+  private v4l2WebmInspectBuf = Buffer.alloc(0);
+  private v4l2AudioNeedsCluster = false;
+  private v4l2MjpegNeedsCluster = false;
   private lastBrowserAudioAt = 0;
   private lastRemoteAudioAt = 0;
   private remoteAudioSilenceTimer: NodeJS.Timeout | null = null;
+  private lastRokuViewerAt = 0;
+  private previewAutoStartedForRemote = false;
+  private lastHardwareVideoDevice: string | null = null;
+  private lastHardwareAudioDevice: string | null = null;
+  private lastHardwareAudioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow' = 'pulse';
+  private rokuHlsDir: string | null = null;
+  private rokuHlsProc: ChildProcess | null = null;
+  private rokuHlsMode: 'none' | 'v4l2-webm' | 'pipe-av' = 'none';
+  private rokuHlsNeedsCluster = false;
+  private rokuHlsStarting = false;
+  private rokuVideoSrv: net.Server | null = null;
+  private rokuAudioSrv: net.Server | null = null;
+  private rokuVideoSock: net.Socket | null = null;
+  private rokuAudioSock: net.Socket | null = null;
+  private rokuVideoTimer: NodeJS.Timeout | null = null;
+  private rokuAudioKeepaliveTimer: NodeJS.Timeout | null = null;
+  private rokuLastAudioChunkAt = 0;
+  private rokuStandbyJpeg: Buffer | null = null;
+  private rokuMonitorTimer: NodeJS.Timeout | null = null;
+  private rokuAutoPreviewStarting = false;
+  private rokuWasActive = false;
 
   constructor() {
     super();
@@ -962,6 +986,9 @@ export class DvdRecorderEngine extends EventEmitter {
     this.remoteAudioSilenceTimer = setInterval(() => {
       this.pumpRemoteAudioSilenceKeepalive();
     }, 200);
+    this.rokuMonitorTimer = setInterval(() => {
+      this.tickRokuMonitor();
+    }, 2000);
   }
 
   private resolveHistoryPath(): string {
@@ -1258,15 +1285,20 @@ export class DvdRecorderEngine extends EventEmitter {
     }
   }
 
+  public isRokuViewerActive(): boolean {
+    return Date.now() - this.lastRokuViewerAt < 15000;
+  }
+
   public isRemotePreviewRequested(): boolean {
     return (
       this.mjpegListeners.size > 0 ||
-      Date.now() - this.lastRemoteViewerActivity < 6000
+      Date.now() - this.lastRemoteViewerActivity < 6000 ||
+      this.isRokuViewerActive()
     );
   }
 
   public getRemoteViewerCount(): number {
-    return this.mjpegListeners.size;
+    return this.mjpegListeners.size + (this.isRokuViewerActive() ? 1 : 0);
   }
 
   public getLatestPreviewJpeg(): Buffer {
@@ -1378,7 +1410,11 @@ export class DvdRecorderEngine extends EventEmitter {
   }
 
   public isRemoteAudioRequested(): boolean {
-    return this.pcmListeners.size > 0 || this.mp3Listeners.size > 0;
+    return (
+      this.pcmListeners.size > 0 ||
+      this.mp3Listeners.size > 0 ||
+      this.isRokuViewerActive()
+    );
   }
 
   public pushRemoteAudioPcm(pcm: Buffer, fromBrowser = false): void {
@@ -1387,6 +1423,17 @@ export class DvdRecorderEngine extends EventEmitter {
     this.lastRemoteAudioAt = now;
     if (fromBrowser) {
       this.lastBrowserAudioAt = now;
+    }
+    if (
+      this.rokuHlsMode === 'pipe-av' &&
+      this.rokuAudioSock &&
+      !this.rokuAudioSock.destroyed &&
+      this.rokuAudioSock.writable
+    ) {
+      this.rokuLastAudioChunkAt = now;
+      if (this.rokuAudioSock.writableLength < 65536) {
+        this.rokuAudioSock.write(pcm);
+      }
     }
     for (const listener of this.pcmListeners) {
       try {
@@ -1444,6 +1491,14 @@ export class DvdRecorderEngine extends EventEmitter {
           '-hide_banner',
           '-loglevel',
           'error',
+          '-fflags',
+          '+nobuffer',
+          '-flags',
+          '+low_delay',
+          '-probesize',
+          '32',
+          '-analyzeduration',
+          '0',
           '-f',
           's16le',
           '-ar',
@@ -1456,10 +1511,10 @@ export class DvdRecorderEngine extends EventEmitter {
           'libmp3lame',
           '-b:a',
           '96k',
-          '-fflags',
-          '+nobuffer',
-          '-flags',
-          '+low_delay',
+          '-write_xing',
+          '0',
+          '-id3v2_version',
+          '0',
           '-flush_packets',
           '1',
           '-f',
@@ -1491,9 +1546,9 @@ export class DvdRecorderEngine extends EventEmitter {
           setTimeout(() => void this.ensureMp3Encoder(), 800);
         }
       });
-      // Kickstart MP3 header output immediately with 100ms silence
+      // Kickstart MP3 frame output immediately with 200ms silence
       if (proc.stdin && proc.stdin.writable) {
-        proc.stdin.write(Buffer.alloc(4410));
+        proc.stdin.write(Buffer.alloc(8820));
       }
     } catch {
       // ignore if ffmpeg unavailable
@@ -1524,6 +1579,12 @@ export class DvdRecorderEngine extends EventEmitter {
   public addRemoteAudioPcmListener(listener: (pcm: Buffer) => void): () => void {
     const wasRequested = this.isRemoteAudioRequested();
     this.pcmListeners.add(listener);
+    // Emit immediate small silence priming chunk so HTTP clients start playback immediately
+    try {
+      listener(Buffer.alloc(4410));
+    } catch {
+      // ignore
+    }
     if (!wasRequested) {
       this.emit('remote-audio-change', true);
     }
@@ -1537,7 +1598,20 @@ export class DvdRecorderEngine extends EventEmitter {
   public addRemoteAudioMp3Listener(listener: (mp3: Buffer) => void): () => void {
     const wasRequested = this.isRemoteAudioRequested();
     this.mp3Listeners.add(listener);
-    void this.ensureMp3Encoder();
+    if (
+      this.mp3EncoderProc &&
+      this.mp3EncoderProc.stdin &&
+      !this.mp3EncoderProc.stdin.destroyed &&
+      this.mp3EncoderProc.stdin.writable
+    ) {
+      try {
+        this.mp3EncoderProc.stdin.write(Buffer.alloc(2205));
+      } catch {
+        // ignore
+      }
+    } else {
+      void this.ensureMp3Encoder();
+    }
     if (!wasRequested) {
       this.emit('remote-audio-change', true);
     }
@@ -1549,9 +1623,15 @@ export class DvdRecorderEngine extends EventEmitter {
   }
 
   private resetV4l2AudioTap(): void {
-    this.v4l2WebmHeaderChunks = [];
-    this.v4l2HeaderBytes = 0;
+    this.v4l2WebmInitSegment = null;
+    this.v4l2WebmInspectBuf = Buffer.alloc(0);
+    this.v4l2AudioNeedsCluster = false;
+    this.v4l2MjpegNeedsCluster = false;
+    this.rokuHlsNeedsCluster = false;
     this.v4l2MjpegOutBuf = Buffer.alloc(0);
+    if (this.rokuHlsMode === 'v4l2-webm') {
+      this.stopRokuHls();
+    }
     if (this.v4l2AudioDecoderProc) {
       try {
         this.v4l2AudioDecoderProc.kill('SIGTERM');
@@ -1573,18 +1653,24 @@ export class DvdRecorderEngine extends EventEmitter {
   private async ensureV4l2AudioTap(): Promise<void> {
     if (this.v4l2AudioDecoderProc || this.v4l2AudioStarting) return;
     if (!this.isRemoteAudioRequested()) return;
-    if (this.v4l2WebmHeaderChunks.length === 0) return;
+    if (!this.v4l2WebmInitSegment) return;
 
     this.v4l2AudioStarting = true;
     try {
       const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
-      if (!this.isRemoteAudioRequested()) return;
+      if (!this.isRemoteAudioRequested() || !this.v4l2WebmInitSegment) return;
       const proc = spawn(
         ffmpegBin,
         [
           '-hide_banner',
           '-loglevel',
           'error',
+          '-fflags',
+          '+nobuffer',
+          '-probesize',
+          '32',
+          '-analyzeduration',
+          '0',
           '-f',
           'webm',
           '-i',
@@ -1601,8 +1687,9 @@ export class DvdRecorderEngine extends EventEmitter {
         { shell: false }
       );
       this.v4l2AudioDecoderProc = proc;
-      if (proc.stdin && proc.stdin.writable && this.v4l2WebmHeaderChunks.length > 0) {
-        proc.stdin.write(Buffer.concat(this.v4l2WebmHeaderChunks));
+      this.v4l2AudioNeedsCluster = true;
+      if (proc.stdin && proc.stdin.writable) {
+        proc.stdin.write(this.v4l2WebmInitSegment);
       }
       proc.stdout.on('data', (pcm: Buffer) => {
         this.pushRemoteAudioPcm(pcm, false);
@@ -1627,18 +1714,24 @@ export class DvdRecorderEngine extends EventEmitter {
   private async ensureV4l2MjpegTap(): Promise<void> {
     if (this.v4l2MjpegDecoderProc || this.v4l2MjpegStarting) return;
     if (!this.isRemotePreviewRequested()) return;
-    if (this.v4l2WebmHeaderChunks.length === 0) return;
+    if (!this.v4l2WebmInitSegment) return;
 
     this.v4l2MjpegStarting = true;
     try {
       const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
-      if (!this.isRemotePreviewRequested()) return;
+      if (!this.isRemotePreviewRequested() || !this.v4l2WebmInitSegment) return;
       const proc = spawn(
         ffmpegBin,
         [
           '-hide_banner',
           '-loglevel',
           'error',
+          '-fflags',
+          '+nobuffer',
+          '-probesize',
+          '32',
+          '-analyzeduration',
+          '0',
           '-f',
           'webm',
           '-i',
@@ -1659,10 +1752,11 @@ export class DvdRecorderEngine extends EventEmitter {
         { shell: false }
       );
       this.v4l2MjpegDecoderProc = proc;
+      this.v4l2MjpegNeedsCluster = true;
       this.v4l2MjpegOutBuf = Buffer.alloc(0);
 
-      if (proc.stdin && proc.stdin.writable && this.v4l2WebmHeaderChunks.length > 0) {
-        proc.stdin.write(Buffer.concat(this.v4l2WebmHeaderChunks));
+      if (proc.stdin && proc.stdin.writable) {
+        proc.stdin.write(this.v4l2WebmInitSegment);
       }
 
       const soi = Buffer.from([0xff, 0xd8]);
@@ -1716,9 +1810,25 @@ export class DvdRecorderEngine extends EventEmitter {
   }
 
   private feedV4l2AudioTap(webmChunk: Buffer): void {
-    if (this.v4l2HeaderBytes < 16384) {
-      this.v4l2WebmHeaderChunks.push(webmChunk);
-      this.v4l2HeaderBytes += webmChunk.length;
+    const clusterMagic = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
+    let streamData = webmChunk;
+
+    if (!this.v4l2WebmInitSegment) {
+      this.v4l2WebmInspectBuf = Buffer.concat([this.v4l2WebmInspectBuf, webmChunk]);
+      const clusterPos = this.v4l2WebmInspectBuf.indexOf(clusterMagic);
+      if (clusterPos > 0) {
+        this.v4l2WebmInitSegment = Buffer.from(
+          this.v4l2WebmInspectBuf.subarray(0, clusterPos)
+        );
+        streamData = Buffer.from(this.v4l2WebmInspectBuf.subarray(clusterPos));
+        this.v4l2WebmInspectBuf = Buffer.alloc(0);
+      } else {
+        if (this.v4l2WebmInspectBuf.length > 256 * 1024) {
+          this.v4l2WebmInitSegment = Buffer.from(this.v4l2WebmInspectBuf);
+          this.v4l2WebmInspectBuf = Buffer.alloc(0);
+        }
+        return;
+      }
     }
 
     if (this.isRemoteAudioRequested() && Date.now() - this.lastBrowserAudioAt >= 1500) {
@@ -1728,7 +1838,15 @@ export class DvdRecorderEngine extends EventEmitter {
         !this.v4l2AudioDecoderProc.stdin.destroyed &&
         this.v4l2AudioDecoderProc.stdin.writable
       ) {
-        this.v4l2AudioDecoderProc.stdin.write(webmChunk);
+        if (this.v4l2AudioNeedsCluster) {
+          const cIdx = streamData.indexOf(clusterMagic);
+          if (cIdx >= 0) {
+            this.v4l2AudioNeedsCluster = false;
+            this.v4l2AudioDecoderProc.stdin.write(streamData.subarray(cIdx));
+          }
+        } else {
+          this.v4l2AudioDecoderProc.stdin.write(streamData);
+        }
       } else if (!this.v4l2AudioStarting) {
         void this.ensureV4l2AudioTap();
       }
@@ -1743,7 +1861,15 @@ export class DvdRecorderEngine extends EventEmitter {
         !this.v4l2MjpegDecoderProc.stdin.destroyed &&
         this.v4l2MjpegDecoderProc.stdin.writable
       ) {
-        this.v4l2MjpegDecoderProc.stdin.write(webmChunk);
+        if (this.v4l2MjpegNeedsCluster) {
+          const cIdx = streamData.indexOf(clusterMagic);
+          if (cIdx >= 0) {
+            this.v4l2MjpegNeedsCluster = false;
+            this.v4l2MjpegDecoderProc.stdin.write(streamData.subarray(cIdx));
+          }
+        } else {
+          this.v4l2MjpegDecoderProc.stdin.write(streamData);
+        }
       } else if (!this.v4l2MjpegStarting) {
         void this.ensureV4l2MjpegTap();
       }
@@ -1755,12 +1881,35 @@ export class DvdRecorderEngine extends EventEmitter {
       }
       this.v4l2MjpegDecoderProc = null;
     }
+
+    if (this.isRokuViewerActive() && Date.now() - this.lastBrowserFrameAt > 1200) {
+      if (
+        this.rokuHlsMode === 'v4l2-webm' &&
+        this.rokuHlsProc &&
+        this.rokuHlsProc.stdin &&
+        !this.rokuHlsProc.stdin.destroyed &&
+        this.rokuHlsProc.stdin.writable
+      ) {
+        if (this.rokuHlsNeedsCluster) {
+          const cIdx = streamData.indexOf(clusterMagic);
+          if (cIdx >= 0) {
+            this.rokuHlsNeedsCluster = false;
+            this.rokuHlsProc.stdin.write(streamData.subarray(cIdx));
+          }
+        } else {
+          this.rokuHlsProc.stdin.write(streamData);
+        }
+      } else if (!this.rokuHlsStarting && this.rokuHlsMode !== 'v4l2-webm') {
+        void this.ensureRokuHlsActive();
+      }
+    }
   }
 
   public async startStandbyV4l2Preview(
     videoDevice: string,
     audioDevice?: string,
-    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow' = 'pulse'
+    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow' = 'pulse',
+    autoStartedForRemote = false
   ): Promise<void> {
     this.stopStandbyV4l2Preview();
     if (this.isBusy() && this.state.captureEngine === 'linux-v4l2') {
@@ -1769,6 +1918,10 @@ export class DvdRecorderEngine extends EventEmitter {
     const hostOs = getHostOs();
     const validVideo = validateVideoDevice(videoDevice);
     const validAudio = audioDevice ? validateAudioDeviceId(audioDevice) : undefined;
+    this.lastHardwareVideoDevice = validVideo;
+    this.lastHardwareAudioDevice = validAudio ?? null;
+    this.lastHardwareAudioBackend = audioBackend;
+    this.previewAutoStartedForRemote = autoStartedForRemote;
     const args: string[] = ['-hide_banner', '-loglevel', 'warning'];
 
     if (hostOs === 'darwin') {
@@ -1780,19 +1933,33 @@ export class DvdRecorderEngine extends EventEmitter {
         '-i',
         `${validVideo}:${validAudio ?? 'none'}`
       );
+      if (!validAudio) {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=48000');
+      }
     } else if (hostOs === 'win32') {
       const dshowInput = validAudio
         ? `video=${validVideo}:audio=${validAudio}`
         : `video=${validVideo}`;
       args.push('-f', 'dshow', '-i', dshowInput);
+      if (!validAudio) {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=48000');
+      }
     } else {
       args.push('-f', 'v4l2', '-i', validVideo);
       if (validAudio) {
         args.push('-f', audioBackend === 'alsa' ? 'alsa' : 'pulse', '-i', validAudio);
+      } else {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=48000');
       }
     }
 
+    const hasCombinedAudio =
+      (hostOs === 'darwin' || hostOs === 'win32') && Boolean(validAudio);
     args.push(
+      '-map',
+      '0:v',
+      '-map',
+      hasCombinedAudio ? '0:a' : '1:a',
       '-c:v',
       'libvpx',
       '-deadline',
@@ -1805,12 +1972,17 @@ export class DvdRecorderEngine extends EventEmitter {
     if (hostOs === 'linux') {
       args.push('-vf', 'yadif');
     }
-    if (validAudio) {
-      args.push('-c:a', 'libopus', '-b:a', '96k');
-    } else {
-      args.push('-an');
-    }
-    args.push('-f', 'webm', 'pipe:1');
+    args.push(
+      '-c:a',
+      'libopus',
+      '-b:a',
+      '96k',
+      '-cluster_time_limit',
+      '200',
+      '-f',
+      'webm',
+      'pipe:1'
+    );
 
     const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
     this.resetV4l2AudioTap();
@@ -1837,6 +2009,7 @@ export class DvdRecorderEngine extends EventEmitter {
   }
 
   public stopStandbyV4l2Preview(): void {
+    this.previewAutoStartedForRemote = false;
     if (this.previewProcess) {
       try {
         this.previewProcess.kill('SIGTERM');
@@ -1844,6 +2017,519 @@ export class DvdRecorderEngine extends EventEmitter {
         // ignore
       }
       this.previewProcess = null;
+    }
+  }
+
+  public getHardwarePreviewStatus(): {
+    previewActive: boolean;
+    autoStartedForRemote: boolean;
+    videoDevice: string | null;
+    audioDevice: string | null;
+    audioBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow';
+    rokuMode: 'none' | 'v4l2-webm' | 'pipe-av';
+    browserStreamRecent: boolean;
+  } {
+    return {
+      previewActive: Boolean(this.previewProcess),
+      autoStartedForRemote: this.previewAutoStartedForRemote,
+      videoDevice: this.lastHardwareVideoDevice,
+      audioDevice: this.lastHardwareAudioDevice,
+      audioBackend: this.lastHardwareAudioBackend,
+      rokuMode: this.rokuHlsMode,
+      browserStreamRecent: Date.now() - this.lastBrowserFrameAt < 3000,
+    };
+  }
+
+  private async ensureStandbyJpeg(): Promise<Buffer> {
+    if (this.rokuStandbyJpeg) return this.rokuStandbyJpeg;
+    try {
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      const generated = await new Promise<Buffer | null>((resolve) => {
+        const proc = spawn(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=#0b0d10:s=848x480',
+            '-frames:v',
+            '1',
+            '-f',
+            'image2',
+            '-vcodec',
+            'mjpeg',
+            'pipe:1',
+          ],
+          { shell: false }
+        );
+        const chunks: Buffer[] = [];
+        const timer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+          resolve(null);
+        }, 2000);
+        proc.stdout.on('data', (c: Buffer) => chunks.push(c));
+        proc.on('error', () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
+        proc.on('close', () => {
+          clearTimeout(timer);
+          resolve(chunks.length > 0 ? Buffer.concat(chunks) : null);
+        });
+      });
+      if (generated && generated.length > 32) {
+        this.rokuStandbyJpeg = generated;
+        return generated;
+      }
+    } catch {
+      // ignore
+    }
+    return this.getLatestPreviewJpeg();
+  }
+
+  private getRokuFrameJpeg(): Buffer {
+    if (this.latestPreviewJpeg && Date.now() - this.lastRemoteFrameAt < 15000) {
+      return this.latestPreviewJpeg;
+    }
+    return this.rokuStandbyJpeg || this.getLatestPreviewJpeg();
+  }
+
+  private tickRokuMonitor(): void {
+    const active = this.isRokuViewerActive();
+    if (this.rokuWasActive && !active) {
+      this.rokuWasActive = false;
+      this.stopRokuHls();
+      this.stopAudioWorkersIfIdle();
+      this.emit('remote-viewer-change', this.isRemotePreviewRequested());
+      this.emit('remote-audio-change', this.isRemoteAudioRequested());
+      if (
+        this.previewAutoStartedForRemote &&
+        !this.isRemotePreviewRequested() &&
+        !this.isRemoteAudioRequested()
+      ) {
+        this.stopStandbyV4l2Preview();
+      }
+    } else if (active) {
+      this.rokuWasActive = true;
+    }
+  }
+
+  public markRokuViewerActive(): void {
+    const prevPreview = this.isRemotePreviewRequested();
+    const prevAudio = this.isRemoteAudioRequested();
+    this.lastRokuViewerAt = Date.now();
+    this.rokuWasActive = true;
+    if (!prevPreview) {
+      this.emit('remote-viewer-change', true);
+    }
+    if (!prevAudio) {
+      this.emit('remote-audio-change', true);
+    }
+    if (
+      !this.isBusy() &&
+      !this.previewProcess &&
+      Date.now() - this.lastBrowserFrameAt > 2500
+    ) {
+      void this.ensureAutoHardwarePreviewForRemote();
+    }
+    void this.ensureRokuHlsActive();
+  }
+
+  private async ensureAutoHardwarePreviewForRemote(): Promise<void> {
+    if (
+      this.rokuAutoPreviewStarting ||
+      this.isBusy() ||
+      this.previewProcess ||
+      Date.now() - this.lastBrowserFrameAt <= 2500
+    ) {
+      return;
+    }
+    this.rokuAutoPreviewStarting = true;
+    try {
+      const [videos, audios] = await Promise.all([
+        listLinuxVideoDevices(),
+        listLinuxAudioDevices(),
+      ]);
+      if (
+        videos.length === 0 ||
+        this.isBusy() ||
+        this.previewProcess ||
+        Date.now() - this.lastBrowserFrameAt <= 2500
+      ) {
+        return;
+      }
+      const chosenVideo =
+        (this.lastHardwareVideoDevice &&
+          videos.find((v) => v.device === this.lastHardwareVideoDevice)?.device) ||
+        videos[0].device;
+
+      let chosenAudioId: string | undefined;
+      let chosenBackend: 'pulse' | 'alsa' | 'avfoundation' | 'dshow' = 'pulse';
+
+      if (this.lastHardwareAudioDevice) {
+        const matched = audios.find((a) => a.id === this.lastHardwareAudioDevice);
+        chosenAudioId = this.lastHardwareAudioDevice;
+        chosenBackend = matched ? matched.backend : this.lastHardwareAudioBackend;
+      } else if (audios.length > 0) {
+        const preferred =
+          audios.find((a) =>
+            /usb|capture|hdmi|av|elgato|cam|macro|line|digital audio/i.test(a.label)
+          ) || audios[0];
+        chosenAudioId = preferred.id;
+        chosenBackend = preferred.backend;
+      }
+
+      await this.startStandbyV4l2Preview(
+        chosenVideo,
+        chosenAudioId,
+        chosenBackend,
+        true
+      );
+    } catch {
+      // ignore if capture card busy or absent
+    } finally {
+      this.rokuAutoPreviewStarting = false;
+    }
+  }
+
+  public stopRokuHls(): void {
+    this.rokuHlsMode = 'none';
+    this.rokuHlsNeedsCluster = false;
+    if (this.rokuVideoTimer) {
+      clearInterval(this.rokuVideoTimer);
+      this.rokuVideoTimer = null;
+    }
+    if (this.rokuAudioKeepaliveTimer) {
+      clearInterval(this.rokuAudioKeepaliveTimer);
+      this.rokuAudioKeepaliveTimer = null;
+    }
+    if (this.rokuVideoSock) {
+      try {
+        this.rokuVideoSock.destroy();
+      } catch {
+        // ignore
+      }
+      this.rokuVideoSock = null;
+    }
+    if (this.rokuAudioSock) {
+      try {
+        this.rokuAudioSock.destroy();
+      } catch {
+        // ignore
+      }
+      this.rokuAudioSock = null;
+    }
+    if (this.rokuVideoSrv) {
+      try {
+        this.rokuVideoSrv.close();
+      } catch {
+        // ignore
+      }
+      this.rokuVideoSrv = null;
+    }
+    if (this.rokuAudioSrv) {
+      try {
+        this.rokuAudioSrv.close();
+      } catch {
+        // ignore
+      }
+      this.rokuAudioSrv = null;
+    }
+    if (this.rokuHlsProc) {
+      try {
+        this.rokuHlsProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      const dying = this.rokuHlsProc;
+      setTimeout(() => {
+        if (dying.exitCode === null && !dying.killed) {
+          try {
+            dying.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      }, 1200);
+      this.rokuHlsProc = null;
+    }
+    if (this.rokuHlsDir && fs.existsSync(this.rokuHlsDir)) {
+      try {
+        fs.rmSync(this.rokuHlsDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private async ensureRokuHlsActive(): Promise<void> {
+    if (!this.isRokuViewerActive() || this.rokuHlsStarting) return;
+
+    const wantV4l2Mode = Boolean(
+      this.v4l2WebmInitSegment && Date.now() - this.lastBrowserFrameAt > 1200
+    );
+    const targetMode: 'v4l2-webm' | 'pipe-av' = wantV4l2Mode
+      ? 'v4l2-webm'
+      : 'pipe-av';
+
+    if (this.rokuHlsProc && this.rokuHlsMode === targetMode) {
+      return;
+    }
+
+    this.rokuHlsStarting = true;
+    try {
+      this.stopRokuHls();
+      if (!this.isRokuViewerActive()) return;
+
+      const ffmpegBin = await resolveBinaryOrDefault('ffmpeg');
+      const dir = path.join(os.tmpdir(), `deckwrite_roku_hls_${process.pid}`);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      this.rokuHlsDir = dir;
+
+      const segPattern = path.join(dir, 'seg_%05d.ts');
+      const playlistPath = path.join(dir, 'stream.m3u8');
+
+      const commonEncodeArgs = [
+        '-vf',
+        'scale=848:480:flags=fast_bilinear,format=yuv420p',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-tune',
+        'zerolatency',
+        '-profile:v',
+        'main',
+        '-level',
+        '3.1',
+        '-r',
+        '30',
+        '-g',
+        '30',
+        '-keyint_min',
+        '30',
+        '-sc_threshold',
+        '0',
+        '-b:v',
+        '2200k',
+        '-maxrate',
+        '2500k',
+        '-bufsize',
+        '2500k',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-f',
+        'hls',
+        '-hls_time',
+        '1',
+        '-hls_list_size',
+        '6',
+        '-hls_flags',
+        'delete_segments+independent_segments+temp_file',
+        '-hls_segment_filename',
+        segPattern,
+        playlistPath,
+      ];
+
+      if (targetMode === 'v4l2-webm' && this.v4l2WebmInitSegment) {
+        const proc = spawn(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-fflags',
+            '+nobuffer',
+            '-probesize',
+            '32',
+            '-analyzeduration',
+            '0',
+            '-f',
+            'webm',
+            '-i',
+            'pipe:0',
+            ...commonEncodeArgs,
+          ],
+          { shell: false }
+        );
+        this.rokuHlsProc = proc;
+        this.rokuHlsMode = 'v4l2-webm';
+        this.rokuHlsNeedsCluster = true;
+        if (proc.stdin && proc.stdin.writable) {
+          proc.stdin.write(this.v4l2WebmInitSegment);
+        }
+        proc.on('error', () => {
+          if (this.rokuHlsProc === proc) {
+            this.rokuHlsProc = null;
+            this.rokuHlsMode = 'none';
+          }
+        });
+        proc.on('close', () => {
+          if (this.rokuHlsProc === proc) {
+            this.rokuHlsProc = null;
+            this.rokuHlsMode = 'none';
+          }
+        });
+      } else {
+        await this.ensureStandbyJpeg();
+        if (!this.isRokuViewerActive()) return;
+
+        const vSrv = net.createServer((sock) => {
+          sock.setNoDelay(true);
+          this.rokuVideoSock = sock;
+          sock.on('error', () => {});
+          sock.on('close', () => {
+            if (this.rokuVideoSock === sock) this.rokuVideoSock = null;
+          });
+        });
+        const aSrv = net.createServer((sock) => {
+          sock.setNoDelay(true);
+          this.rokuAudioSock = sock;
+          this.rokuLastAudioChunkAt = Date.now();
+          try {
+            sock.write(Buffer.alloc(1764));
+          } catch {
+            // ignore
+          }
+          sock.on('error', () => {});
+          sock.on('close', () => {
+            if (this.rokuAudioSock === sock) this.rokuAudioSock = null;
+          });
+        });
+
+        await new Promise<void>((resolve) => {
+          vSrv.listen(0, '127.0.0.1', () => {
+            aSrv.listen(0, '127.0.0.1', () => resolve());
+          });
+        });
+
+        this.rokuVideoSrv = vSrv;
+        this.rokuAudioSrv = aSrv;
+        const vAddr = vSrv.address() as net.AddressInfo;
+        const aAddr = aSrv.address() as net.AddressInfo;
+
+        const proc = spawn(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-use_wallclock_as_timestamps',
+            '1',
+            '-f',
+            'mjpeg',
+            '-framerate',
+            '30',
+            '-i',
+            `tcp://127.0.0.1:${vAddr.port}`,
+            '-use_wallclock_as_timestamps',
+            '1',
+            '-f',
+            's16le',
+            '-ar',
+            '22050',
+            '-ac',
+            '1',
+            '-i',
+            `tcp://127.0.0.1:${aAddr.port}`,
+            ...commonEncodeArgs,
+          ],
+          { shell: false }
+        );
+        this.rokuHlsProc = proc;
+        this.rokuHlsMode = 'pipe-av';
+        this.rokuLastAudioChunkAt = Date.now();
+
+        this.rokuVideoTimer = setInterval(() => {
+          const sock = this.rokuVideoSock;
+          if (!sock || sock.destroyed || !sock.writable) return;
+          if (sock.writableLength > 256 * 1024) return;
+          try {
+            sock.write(this.getRokuFrameJpeg());
+          } catch {
+            // ignore
+          }
+        }, 33);
+
+        const silence40ms = Buffer.alloc(1764);
+        this.rokuAudioKeepaliveTimer = setInterval(() => {
+          const sock = this.rokuAudioSock;
+          if (!sock || sock.destroyed || !sock.writable) return;
+          if (Date.now() - this.rokuLastAudioChunkAt < 65) return;
+          if (sock.writableLength > 32768) return;
+          try {
+            this.rokuLastAudioChunkAt = Date.now();
+            sock.write(silence40ms);
+          } catch {
+            // ignore
+          }
+        }, 40);
+
+        proc.on('error', () => {
+          if (this.rokuHlsProc === proc) {
+            this.stopRokuHls();
+          }
+        });
+        proc.on('close', () => {
+          if (this.rokuHlsProc === proc) {
+            this.stopRokuHls();
+          }
+        });
+      }
+    } catch {
+      this.stopRokuHls();
+    } finally {
+      this.rokuHlsStarting = false;
+    }
+  }
+
+  public async readRokuPlaylist(): Promise<string | null> {
+    this.markRokuViewerActive();
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (this.rokuHlsDir) {
+        const m3u8Path = path.join(this.rokuHlsDir, 'stream.m3u8');
+        if (fs.existsSync(m3u8Path)) {
+          try {
+            const content = fs.readFileSync(m3u8Path, 'utf8');
+            if (content.includes('#EXTINF:') && content.includes('.ts')) {
+              return content;
+            }
+          } catch {
+            // retry briefly while temp_file swaps
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return null;
+  }
+
+  public readRokuSegment(segmentName: string): Buffer | null {
+    this.markRokuViewerActive();
+    if (!/^seg_\d{5}\.ts$/.test(segmentName) || !this.rokuHlsDir) {
+      return null;
+    }
+    const segPath = path.join(this.rokuHlsDir, segmentName);
+    if (!fs.existsSync(segPath)) return null;
+    try {
+      return fs.readFileSync(segPath);
+    } catch {
+      return null;
     }
   }
 
@@ -1871,31 +2557,109 @@ export class DvdRecorderEngine extends EventEmitter {
     if (hostOs === 'darwin') {
       const idx = parseDrutilDriveIndex(validDrive);
       const args = idx ? ['-drive', idx, 'eject'] : ['eject'];
-      await execFileAsync('drutil', args, { timeout: 10000 });
+      try {
+        await execFileAsync('drutil', args, { timeout: 10000 });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`macOS tray eject failed (${validDrive}): ${msg}`);
+      }
     } else if (hostOs === 'win32') {
       const psScript = `
 $target = ($env:DECKWRITE_DRIVE).TrimEnd('\\')
-$dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
-foreach ($id in $dm) {
-  $rec = New-Object -ComObject IMAPI2.MsftDiscRecorder2
-  $rec.InitializeDiscRecorder($id)
-  $vols = @($rec.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
-  if ($vols -contains $target.ToUpper()) {
-    $rec.EjectMedia()
-    exit 0
+$ejected = $false
+try {
+  $dm = New-Object -ComObject IMAPI2.MsftDiscMaster2
+  foreach ($id in $dm) {
+    $rec = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+    $rec.InitializeDiscRecorder($id)
+    $vols = @($rec.VolumePathNames | ForEach-Object { $_.TrimEnd('\\').ToUpper() })
+    if ($vols -contains $target.ToUpper()) {
+      $rec.EjectMedia()
+      $ejected = $true
+      break
+    }
   }
+} catch {}
+if (-not $ejected) {
+  try {
+    $shell = New-Object -ComObject Shell.Application
+    $driveItem = $shell.Namespace(17).ParseName($target + '\\')
+    if ($null -ne $driveItem) {
+      $driveItem.InvokeVerb('Eject')
+      $ejected = $true
+    }
+  } catch {}
+}
+if (-not $ejected) {
+  Write-Error "Optical drive $target not found or cannot eject"
+  exit 1
 }
 `;
       await execFileAsync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
         {
-          timeout: 10000,
+          timeout: 12000,
           env: { ...process.env, DECKWRITE_DRIVE: validDrive },
         }
       );
     } else {
-      await execFileAsync('eject', [validDrive], { timeout: 10000 });
+      if (!fs.existsSync(validDrive)) {
+        throw new Error(`Optical drive ${validDrive} not present on this host.`);
+      }
+      try {
+        await execFileAsync('umount', [validDrive], { timeout: 5000 });
+      } catch {
+        // ignore if not mounted
+      }
+      let ejected = false;
+      let lastErr = '';
+      const ejectBin = await resolveBinary('eject');
+      if (ejectBin) {
+        try {
+          await execFileAsync(ejectBin, [validDrive], { timeout: 10000 });
+          ejected = true;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : String(err);
+        }
+      }
+      if (!ejected) {
+        const udisks = await resolveBinary('udisksctl');
+        if (udisks) {
+          try {
+            await execFileAsync(udisks, ['eject', '-b', validDrive], { timeout: 10000 });
+            ejected = true;
+          } catch (err) {
+            lastErr = err instanceof Error ? err.message : String(err);
+          }
+        }
+      }
+      if (!ejected) {
+        const py3 = await resolveBinary('python3');
+        if (py3) {
+          try {
+            await execFileAsync(
+              py3,
+              [
+                '-c',
+                'import sys, os, fcntl; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK);\ntry: fcntl.ioctl(fd, 0x5309)\nfinally: os.close(fd)',
+                validDrive,
+              ],
+              { timeout: 6000 }
+            );
+            ejected = true;
+          } catch (err) {
+            lastErr = err instanceof Error ? err.message : String(err);
+          }
+        }
+      }
+      if (!ejected) {
+        throw new Error(
+          lastErr
+            ? `Failed to eject ${validDrive}: ${lastErr}`
+            : `No eject tool installed for ${validDrive} (install eject or udisks2).`
+        );
+      }
     }
     this.preFormattedDrives.delete(validDrive);
     this.state.preFormattedDrives = Array.from(this.preFormattedDrives);
@@ -1943,6 +2707,9 @@ foreach ($id in $dm) {
 
     // Stop standby preview if using direct capture so recording process opens hardware cleanly
     if (captureEngine === 'linux-v4l2') {
+      this.lastHardwareVideoDevice = validVideoDev ?? null;
+      this.lastHardwareAudioDevice = validAudioDev ?? null;
+      this.lastHardwareAudioBackend = payload.linuxAudioBackend || 'pulse';
       this.stopStandbyV4l2Preview();
     }
 
@@ -2037,12 +2804,22 @@ foreach ($id in $dm) {
       clearTimeout(this.recordingTimer);
       this.recordingTimer = null;
     }
-    if (this.activeChild) {
+    const targetProc = this.activeChild;
+    if (targetProc) {
       try {
-        this.activeChild.kill('SIGTERM');
+        targetProc.kill('SIGTERM');
       } catch {
         // ignore
       }
+      setTimeout(() => {
+        if (targetProc.exitCode === null && !targetProc.killed) {
+          try {
+            targetProc.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      }, 2500);
     }
     if (this.stopRecordingResolver) {
       this.stopRecordingResolver();
@@ -2566,6 +3343,8 @@ if (-not $found) { Write-Error "Optical drive $target not found"; exit 1 }
         'libopus',
         '-b:a',
         '96k',
+        '-cluster_time_limit',
+        '200',
         '-f',
         'webm',
         'pipe:1'
@@ -2597,7 +3376,7 @@ if (-not $found) { Write-Error "Optical drive $target not found"; exit 1 }
           }
           // Safety fallback if stdin end doesn't flush ffmpeg within 6s
           setTimeout(() => {
-            if (!proc.killed) {
+            if (proc.exitCode === null && !proc.killed) {
               try {
                 proc.kill('SIGINT');
               } catch {
@@ -2619,6 +3398,24 @@ if (-not $found) { Write-Error "Optical drive $target not found"; exit 1 }
               // ignore
             }
           }
+          setTimeout(() => {
+            if (proc.exitCode === null && !proc.killed) {
+              try {
+                proc.kill('SIGINT');
+              } catch {
+                // ignore
+              }
+            }
+          }, 5000);
+          setTimeout(() => {
+            if (proc.exitCode === null && !proc.killed) {
+              try {
+                proc.kill('SIGTERM');
+              } catch {
+                // ignore
+              }
+            }
+          }, 8500);
         }
       };
 

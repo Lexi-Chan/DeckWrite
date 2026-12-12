@@ -60,6 +60,7 @@ public class DeckControlActivity extends Activity {
     private boolean audioPlaying = true;
     private boolean pollActive = false;
     private boolean driveInitialized = false;
+    private boolean engineInitialized = false;
 
     private String hostOs = "linux";
     private String lastDeviceSignature = "";
@@ -90,6 +91,12 @@ public class DeckControlActivity extends Activity {
         }
 
         audioPlayer = new RemoteAudioPlayer();
+        audioPlayer.setErrorListener(new RemoteAudioPlayer.ErrorListener() {
+            @Override
+            public void onAudioError(String message) {
+                showToast("Audio stream note: " + message);
+            }
+        });
 
         TextView txtHostHeader = (TextView) findViewById(R.id.txtHostHeader);
         txtDeckStatus = (TextView) findViewById(R.id.txtDeckStatus);
@@ -188,6 +195,7 @@ public class DeckControlActivity extends Activity {
                                 "StartRecording",
                                 "<PayloadJson>" + DeckApiClient.escapeXml(payload.toString()) + "</PayloadJson>"
                             );
+                            showToast("Recording job started.");
                         } catch (Exception e) {
                             showToast("Start error: " + e.getMessage());
                         }
@@ -226,6 +234,7 @@ public class DeckControlActivity extends Activity {
                     public void run() {
                         try {
                             DeckApiClient.sendSoapAction(host.baseUrl, "StopRecording", "");
+                            showToast("Stopping recording & authoring DVD...");
                         } catch (Exception e) {
                             showToast("Stop error: " + e.getMessage());
                         }
@@ -242,6 +251,7 @@ public class DeckControlActivity extends Activity {
                     public void run() {
                         try {
                             DeckApiClient.sendSoapAction(host.baseUrl, "AbortRecording", "");
+                            showToast("Abort signal sent.");
                         } catch (Exception e) {
                             showToast("Abort error: " + e.getMessage());
                         }
@@ -263,6 +273,7 @@ public class DeckControlActivity extends Activity {
                                 "EjectDisc",
                                 "<Drive>" + DeckApiClient.escapeXml(drv) + "</Drive>"
                             );
+                            showToast("Ejected disc tray for " + drv);
                         } catch (Exception e) {
                             showToast("Eject error: " + e.getMessage());
                         }
@@ -521,6 +532,18 @@ public class DeckControlActivity extends Activity {
                 if ("win32".equals(hostOs)) edtDrive.setText("D:");
                 else if ("darwin".equals(hostOs)) edtDrive.setText("drutil:1");
                 else edtDrive.setText("/dev/sr0");
+            }
+        }
+
+        if (caps != null && !engineInitialized) {
+            engineInitialized = true;
+            JSONArray lv = caps.optJSONArray("linuxVideoDevices");
+            JSONArray bv = bdev != null ? bdev.optJSONArray("videoDevices") : null;
+            boolean hasDirect = lv != null && lv.length() > 0;
+            boolean hasBrowser = bv != null && bv.length() > 0;
+            String curEng = job != null ? job.optString("captureEngine", "") : "";
+            if (!hasDirect && (hasBrowser || "browser-stream".equals(curEng))) {
+                spnCaptureEngine.setSelection(1);
             }
         }
 

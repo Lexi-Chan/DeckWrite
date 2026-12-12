@@ -14,12 +14,21 @@ import java.net.URL;
  */
 public class RemoteAudioPlayer {
 
+    public interface ErrorListener {
+        void onAudioError(String message);
+    }
+
     private static final int SAMPLE_RATE = 22050;
 
     private volatile boolean running = false;
     private Thread worker;
     private volatile HttpURLConnection currentConn;
     private String streamUrl;
+    private volatile ErrorListener errorListener;
+
+    public void setErrorListener(ErrorListener listener) {
+        this.errorListener = listener;
+    }
 
     public synchronized void start(String url) {
         if (running && url != null && url.equals(streamUrl)) {
@@ -62,6 +71,7 @@ public class RemoteAudioPlayer {
             minBuf = 4096;
         }
         int trackBuf = Math.max(minBuf * 2, 8192);
+        boolean notifiedError = false;
 
         while (running) {
             HttpURLConnection conn = null;
@@ -75,8 +85,9 @@ public class RemoteAudioPlayer {
                 conn.connect();
                 currentConn = conn;
 
-                if (conn.getResponseCode() != 200) {
-                    throw new Exception("HTTP " + conn.getResponseCode());
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    throw new Exception("HTTP " + code);
                 }
 
                 @SuppressWarnings("deprecation")
@@ -93,6 +104,7 @@ public class RemoteAudioPlayer {
                     throw new Exception("AudioTrack init failed");
                 }
                 track.play();
+                notifiedError = false;
 
                 InputStream in = conn.getInputStream();
                 byte[] buf = new byte[4096];
@@ -123,11 +135,18 @@ public class RemoteAudioPlayer {
                         writeLen -= 1;
                     }
                     if (writeLen > 0 && running) {
-                        track.write(chunk, 0, writeLen);
+                        int written = track.write(chunk, 0, writeLen);
+                        if (written < 0) {
+                            throw new Exception("AudioTrack write failed (" + written + ")");
+                        }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable err) {
                 if (!running) break;
+                if (!notifiedError && errorListener != null) {
+                    notifiedError = true;
+                    errorListener.onAudioError(err.getMessage() != null ? err.getMessage() : "Audio stream interrupted");
+                }
                 try {
                     Thread.sleep(900);
                 } catch (InterruptedException ie) {

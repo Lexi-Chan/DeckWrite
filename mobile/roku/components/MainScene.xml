@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+  <script type="text/brightscript" uri="MainScene.brs" />
+  <children>
+    <!-- Solid Dark Broadcast Canvas -->
+    <Rectangle id="sceneBg" width="1920" height="1080" color="#0B0D10" />
+
+    <!-- =========================================================
+         SCREEN 1: NETWORK DISCOVERY & DECKWRITE COMPUTER PICKER
+         ========================================================= -->
+    <Group id="pickerGroup" visible="true">
+      <Rectangle width="1920" height="148" color="#12151B" />
+      <Rectangle width="1920" height="2" translation="[0, 148]" color="#222834" />
+
+      <Label
+        id="appTitle"
+        translation="[100, 32]"
+        width="500"
+        height="52"
+        text="DeckCast"
+        color="#F8FAFC"
+        font="font:LargeBoldSystemFont"
+      />
+      <Label
+        id="appSubtitle"
+        translation="[100, 88]"
+        width="1080"
+        height="36"
+        text="Wireless capture card video + live audio monitor for DeckWrite"
+        color="#94A3B8"
+        font="font:SmallestSystemFont"
+      />
+
+      <Label
+        id="scanStatusLabel"
+        translation="[100, 178]"
+        width="1720"
+        height="40"
+        text="Scanning local network for DeckWrite computers..."
+        color="#6EE7B7"
+        font="font:SmallSystemFont"
+      />
+
+      <MarkupList
+        id="hostList"
+        translation="[100, 232]"
+        itemComponentName="HostItem"
+        numColumns="1"
+        numRows="5"
+        itemSize="[1720, 120]"
+        itemSpacing="[0, 14]"
+        drawFocusFeedback="false"
+        vertFocusAnimationStyle="floatingFocus"
+      />
+
+      <!-- Shown only when scan completes with 0 computers found -->
+      <Group id="emptyGroup" translation="[100, 260]" visible="false">
+        <Rectangle width="1720" height="320" color="#12151B" />
+        <Rectangle width="1720" height="2" color="#222834" />
+        <Rectangle width="1720" height="2" translation="[0, 318]" color="#222834" />
+        <Label
+          translation="[48, 56]"
+          width="1624"
+          height="44"
+          text="No DeckWrite Computers Detected Automatically"
+          color="#F8FAFC"
+          font="font:MediumBoldSystemFont"
+        />
+        <Label
+          translation="[48, 120]"
+          width="1624"
+          height="140"
+          wrap="true"
+          text="Make sure DeckWrite is running on your Windows, macOS, or Linux computer on the same Wi-Fi/Ethernet network (port 3000), then press Rescan Network or Add PC IP Manually below."
+          color="#94A3B8"
+          font="font:SmallSystemFont"
+        />
+      </Group>
+
+      <!-- Bottom Action Buttons on Picker -->
+      <Group id="pickerButtonsGroup" translation="[100, 916]">
+        <Group id="rescanBtn" translation="[0, 0]">
+          <Rectangle id="rescanBg" width="320" height="68" color="#181C24" />
+          <Rectangle id="rescanBorder" width="320" height="3" translation="[0, 65]" color="#334155" />
+          <Label
+            id="rescanLabel"
+            width="320"
+            height="68"
+            horizAlign="center"
+            vertAlign="center"
+            text="Rescan Network"
+            color="#F8FAFC"
+            font="font:SmallBoldSystemFont"
+          />
+        </Group>
+
+        <Group id="manualBtn" translation="[348, 0]">
+          <Rectangle id="manualBg" width="360" height="68" color="#181C24" />
+          <Rectangle id="manualBorder" width="360" height="3" translation="[0, 65]" color="#334155" />
+          <Label
+            id="manualLabel"
+            width="360"
+            height="68"
+            horizAlign="center"
+            vertAlign="center"
+            text="Add PC IP Manually"
+            color="#F8FAFC"
+            font="font:SmallBoldSystemFont"
+          />
+        </Group>
+
+        <Label
+          translation="[740, 18]"
+          width="980"
+          height="36"
+          horizAlign="right"
+          text="OK: Watch Live Video + Audio   ·   * Options: Rescan   ·   Back: Exit"
+          color="#64748B"
+          font="font:SmallestSystemFont"
+        />
+      </Group>
+    </Group>
+
+    <!-- =========================================================
+         SCREEN 2: FULLSCREEN LIVE CAPTURE VIDEO + MANDATORY AUDIO
+         ========================================================= -->
+    <Group id="playerGroup" visible="false">
+      <Group id="playerFocusTarget" focusable="true" />
+
+      <Video
+        id="liveVideo"
+        translation="[0, 0]"
+        width="1920"
+        height="1080"
+        enableUI="false"
+        mute="false"
+        notificationInterval="1"
+      />
+
+      <!-- Center Buffering / Reconnecting Notice -->
+      <Group id="bufferingOverlay" translation="[560, 440]" visible="false">
+        <Rectangle width="800" height="170" color="#12151B" opacity="0.92" />
+        <Rectangle width="800" height="3" color="#10B981" />
+        <Label
+          id="bufferingTitle"
+          translation="[32, 34]"
+          width="736"
+          height="44"
+          horizAlign="center"
+          text="Connecting Live Capture Feed + Audio..."
+          color="#F8FAFC"
+          font="font:MediumBoldSystemFont"
+        />
+        <Label
+          id="bufferingSubtitle"
+          translation="[32, 92]"
+          width="736"
+          height="42"
+          horizAlign="center"
+          text="Preparing synchronized H.264 video + 48kHz stereo AAC audio"
+          color="#94A3B8"
+          font="font:SmallestSystemFont"
+        />
+      </Group>
+
+      <!-- Top + Bottom TV Monitor HUD Overlay (auto-hides, toggle with OK) -->
+      <Group id="hudGroup" visible="true">
+        <Rectangle width="1920" height="142" color="#0B0D10" opacity="0.86" />
+        <Rectangle width="1920" height="2" translation="[0, 142]" color="#334155" opacity="0.7" />
+
+        <Label
+          id="hudHostLabel"
+          translation="[72, 24]"
+          width="1120"
+          height="44"
+          text="DeckWrite Host"
+          color="#F8FAFC"
+          font="font:MediumBoldSystemFont"
+        />
+        <Label
+          id="hudSourceLabel"
+          translation="[72, 78]"
+          width="1260"
+          height="36"
+          text="Live Capture Feed · 48kHz Stereo AAC Audio Active"
+          color="#CBD5E1"
+          font="font:SmallestSystemFont"
+        />
+
+        <Rectangle id="hudPhaseBg" width="460" height="52" translation="[1388, 42]" color="#064E3B" />
+        <Label
+          id="hudPhaseLabel"
+          translation="[1388, 50]"
+          width="460"
+          height="38"
+          horizAlign="center"
+          text="LIVE MONITOR · AUDIO ON"
+          color="#6EE7B7"
+          font="font:SmallestBoldSystemFont"
+        />
+
+        <!-- Bottom HUD Bar -->
+        <Group translation="[0, 928]">
+          <Rectangle width="1920" height="152" color="#0B0D10" opacity="0.88" />
+          <Rectangle width="1920" height="2" color="#334155" opacity="0.7" />
+
+          <Group id="hudResyncBtn" translation="[72, 36]">
+            <Rectangle id="hudResyncBg" width="330" height="66" color="#10B981" />
+            <Label
+              id="hudResyncLabel"
+              width="330"
+              height="66"
+              horizAlign="center"
+              vertAlign="center"
+              text="Resync Live A/V"
+              color="#0B0D10"
+              font="font:SmallBoldSystemFont"
+            />
+          </Group>
+
+          <Group id="hudAudioBtn" translation="[426, 36]">
+            <Rectangle id="hudAudioBg" width="360" height="66" color="#181C24" />
+            <Label
+              id="hudAudioLabel"
+              width="360"
+              height="66"
+              horizAlign="center"
+              vertAlign="center"
+              text="Audio / Capture Input"
+              color="#F8FAFC"
+              font="font:SmallBoldSystemFont"
+            />
+          </Group>
+
+          <Group id="hudSwitchBtn" translation="[810, 36]">
+            <Rectangle id="hudSwitchBg" width="300" height="66" color="#181C24" />
+            <Label
+              id="hudSwitchLabel"
+              width="300"
+              height="66"
+              horizAlign="center"
+              vertAlign="center"
+              text="Switch Computer"
+              color="#F8FAFC"
+              font="font:SmallBoldSystemFont"
+            />
+          </Group>
+
+          <Label
+            translation="[1140, 50]"
+            width="708"
+            height="36"
+            horizAlign="right"
+            text="OK: Toggle HUD   ·   * Options: Switch Audio   ·   Back: Computers"
+            color="#94A3B8"
+            font="font:SmallestSystemFont"
+          />
+        </Group>
+      </Group>
+
+      <!-- Capture Audio & Video Source Switcher Modal -->
+      <Group id="sourcePickerGroup" translation="[340, 170]" visible="false">
+        <Rectangle width="1240" height="720" color="#12151B" />
+        <Rectangle width="1240" height="4" color="#10B981" />
+        <Rectangle width="1240" height="2" translation="[0, 718]" color="#334155" />
+
+        <Label
+          translation="[48, 36]"
+          width="1144"
+          height="46"
+          text="Select Computer Audio &amp; Capture Input"
+          color="#F8FAFC"
+          font="font:MediumBoldSystemFont"
+        />
+        <Label
+          id="sourceSubtitleLabel"
+          translation="[48, 88]"
+          width="1144"
+          height="36"
+          text="Choose the audio device connected to your FiOS box / capture card:"
+          color="#94A3B8"
+          font="font:SmallestSystemFont"
+        />
+
+        <LabelList
+          id="sourceList"
+          translation="[48, 144]"
+          itemSize="[1144, 58]"
+          itemSpacing="[0, 8]"
+          numRows="8"
+          color="#E2E8F0"
+          focusedColor="#FFFFFF"
+          focusBitmapBlendColor="#10B981"
+        />
+
+        <Label
+          translation="[48, 656]"
+          width="1144"
+          height="34"
+          text="OK: Apply Audio Input   ·   Back: Close"
+          color="#64748B"
+          font="font:SmallestSystemFont"
+        />
+      </Group>
+
+      <!-- Brief Status Toast -->
+      <Group id="toastGroup" translation="[610, 168]" visible="false">
+        <Rectangle width="700" height="58" color="#1E293B" opacity="0.95" />
+        <Label
+          id="toastLabel"
+          width="700"
+          height="58"
+          horizAlign="center"
+          vertAlign="center"
+          text=""
+          color="#F8FAFC"
+          font="font:SmallestBoldSystemFont"
+        />
+      </Group>
+    </Group>
+
+    <!-- Timers -->
+    <Timer id="hudTimer" duration="5" repeat="false" />
+    <Timer id="reconnectTimer" duration="1.6" repeat="false" />
+    <Timer id="toastTimer" duration="3" repeat="false" />
+  </children>
+</component>

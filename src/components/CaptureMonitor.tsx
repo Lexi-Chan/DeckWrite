@@ -28,6 +28,7 @@ interface CaptureMonitorProps {
   durationSeconds: number;
   selectedVideoLabel: string;
   selectedAudioLabel: string;
+  audioCtxRef?: React.MutableRefObject<AudioContext | null>;
   remotePreviewRequested?: boolean;
   onRemotePreviewFrame?: (jpegBytes: ArrayBuffer) => void;
   remoteAudioRequested?: boolean;
@@ -60,6 +61,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
   durationSeconds,
   selectedVideoLabel,
   selectedAudioLabel,
+  audioCtxRef: externalAudioCtxRef,
   remotePreviewRequested = false,
   onRemotePreviewFrame,
   remoteAudioRequested = false,
@@ -68,7 +70,8 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const vuCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const localAudioCtxRef = useRef<AudioContext | null>(null);
+  const audioCtxRef = externalAudioCtxRef ?? localAudioCtxRef;
   const gainNodeRef = useRef<GainNode | null>(null);
   const remoteAudioRequestedRef = useRef(remoteAudioRequested);
   const onRemoteAudioFrameRef = useRef(onRemoteAudioFrame);
@@ -77,6 +80,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
 
   const [audioMuted, setAudioMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
+  const [audioSuspended, setAudioSuspended] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [videoDims, setVideoDims] = useState<{ w: number; h: number } | null>(
     null
@@ -91,8 +95,8 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
       if (mediaStream) {
         videoEl.src = '';
         videoEl.srcObject = mediaStream;
-        // Mute <video> directly because Web Audio GainNode handles speaker monitoring cleanly without double audio
-        videoEl.muted = true;
+        // Mute <video> directly when Web Audio GainNode handles speaker monitoring without double audio
+        videoEl.muted = Boolean(audioCtxRef.current);
         void videoEl.play().catch(() => {
           // Autoplay handled by user gesture on connect
         });
@@ -107,7 +111,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
         videoEl.muted = audioMuted;
         videoEl.volume = volume;
         void videoEl.play().catch(() => {
-          // ignore
+          // Unmute or play on user gesture
         });
       } else {
         videoEl.removeAttribute('src');
@@ -115,7 +119,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
         setVideoDims(null);
       }
     }
-  }, [captureEngine, mediaStream, previewActive, v4l2StreamUrl]);
+  }, [audioCtxRef, captureEngine, mediaStream, previewActive, v4l2StreamUrl]);
 
   // Sync V4L2 direct <video> audio volume/mute
   useEffect(() => {
@@ -123,16 +127,21 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     if (!videoEl || captureEngine !== 'linux-v4l2') return;
     videoEl.muted = audioMuted;
     videoEl.volume = volume;
-  }, [captureEngine, audioMuted, volume]);
+    if (!audioMuted && previewActive) {
+      void videoEl.play().catch(() => {});
+    }
+  }, [captureEngine, audioMuted, volume, previewActive]);
 
   // Web Audio API stereo monitor + real sample-driven VU meters for browser-stream
   useEffect(() => {
     if (captureEngine !== 'browser-stream' || !mediaStream) {
+      setAudioSuspended(false);
       return;
     }
 
     const audioTracks = mediaStream.getAudioTracks();
     if (audioTracks.length === 0) {
+      setAudioSuspended(false);
       return;
     }
 
@@ -140,8 +149,28 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
-    const ctx = new AudioCtx({ sampleRate: 48000 });
-    audioCtxRef.current = ctx;
+    if (!AudioCtx) {
+      if (videoRef.current) {
+        videoRef.current.muted = audioMuted;
+        videoRef.current.volume = volume;
+      }
+      return;
+    }
+
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+    }
+    if (videoRef.current) {
+      videoRef.current.muted = true;
+    }
+
+    const syncCtxState = () => {
+      setAudioSuspended(ctx?.state === 'suspended');
+    };
+    syncCtxState();
+    ctx.addEventListener('statechange', syncCtxState);
 
     const source = ctx.createMediaStreamSource(mediaStream);
     const splitter = ctx.createChannelSplitter(2);
@@ -154,8 +183,12 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     gainNode.gain.value = audioMuted ? 0 : volume;
     gainNodeRef.current = gainNode;
 
-    // Optional zero-overhead PCM tap for remote mobile preview listeners
-    const processor = ctx.createScriptProcessor(2048, 1, 1);
+    // PCM tap for remote mobile preview listeners (mixes stereo -> mono 22050Hz s16le)
+    const numChannels = Math.min(
+      2,
+      Math.max(1, audioTracks[0].getSettings().channelCount || 2)
+    );
+    const processor = ctx.createScriptProcessor(2048, numChannels, 1);
     const silentSink = ctx.createGain();
     silentSink.gain.value = 0;
     const targetRate = 22050;
@@ -164,13 +197,16 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
       if (!remoteAudioRequestedRef.current || !onRemoteAudioFrameRef.current) {
         return;
       }
-      const input = ev.inputBuffer.getChannelData(0);
+      const chCount = ev.inputBuffer.numberOfChannels;
+      const in0 = ev.inputBuffer.getChannelData(0);
+      const in1 = chCount > 1 ? ev.inputBuffer.getChannelData(1) : null;
       const ratio = srcRate / targetRate;
-      const outLen = Math.max(1, Math.floor(input.length / ratio));
+      const outLen = Math.max(1, Math.floor(in0.length / ratio));
       const pcm = new Int16Array(outLen);
       for (let i = 0; i < outLen; i++) {
-        const srcIdx = Math.min(input.length - 1, Math.floor(i * ratio));
-        const sample = Math.max(-1, Math.min(1, input[srcIdx]));
+        const srcIdx = Math.min(in0.length - 1, Math.floor(i * ratio));
+        const raw = in1 ? (in0[srcIdx] + in1[srcIdx]) * 0.5 : in0[srcIdx];
+        const sample = Math.max(-1, Math.min(1, raw));
         pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
       }
       onRemoteAudioFrameRef.current(pcm.buffer);
@@ -186,8 +222,16 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
     silentSink.connect(ctx.destination);
 
     if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+      void ctx.resume().then(syncCtxState).catch(() => {});
     }
+
+    const onUserGesture = () => {
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().then(syncCtxState).catch(() => {});
+      }
+    };
+    document.addEventListener('pointerdown', onUserGesture, { passive: true });
+    document.addEventListener('keydown', onUserGesture, { passive: true });
 
     const bufL = new Float32Array(analyserL.fftSize);
     const bufR = new Float32Array(analyserR.fftSize);
@@ -245,18 +289,24 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      ctx?.removeEventListener('statechange', syncCtxState);
+      document.removeEventListener('pointerdown', onUserGesture);
+      document.removeEventListener('keydown', onUserGesture);
       processor.onaudioprocess = null;
       try {
+        source.disconnect();
+        splitter.disconnect();
+        analyserL.disconnect();
+        analyserR.disconnect();
+        gainNode.disconnect();
         processor.disconnect();
         silentSink.disconnect();
       } catch {
         // ignore
       }
       gainNodeRef.current = null;
-      audioCtxRef.current = null;
-      void ctx.close().catch(() => {});
     };
-  }, [captureEngine, mediaStream]);
+  }, [audioCtxRef, captureEngine, mediaStream]);
 
   // Live gain adjustment without recreating AudioContext
   useEffect(() => {
@@ -270,7 +320,7 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
         void audioCtxRef.current.resume().catch(() => {});
       }
     }
-  }, [audioMuted, volume]);
+  }, [audioCtxRef, audioMuted, volume]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -473,16 +523,35 @@ export const CaptureMonitor: React.FC<CaptureMonitorProps> = ({
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
-            onClick={() => setAudioMuted((m) => !m)}
+            onClick={() => {
+              const ctx = audioCtxRef.current;
+              if (ctx && ctx.state === 'suspended') {
+                void ctx.resume().then(() => setAudioSuspended(false)).catch(() => {});
+                if (audioMuted) setAudioMuted(false);
+                return;
+              }
+              if (videoRef.current && captureEngine === 'linux-v4l2') {
+                void videoRef.current.play().catch(() => {});
+              }
+              setAudioMuted((m) => !m);
+            }}
             disabled={!previewActive}
             className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium bg-[#181c24] hover:bg-[#222834] disabled:opacity-40 text-slate-200 border border-white/10 rounded-md transition-colors whitespace-nowrap shrink-0"
           >
             {audioMuted ? (
               <VolumeX className="w-3.5 h-3.5 text-red-400" />
             ) : (
-              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+              <Volume2
+                className={`w-3.5 h-3.5 ${
+                  audioSuspended ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              />
             )}
-            {audioMuted ? 'Monitor Muted' : 'Monitor Audio On'}
+            {audioSuspended && !audioMuted
+              ? 'Click to Enable Audio'
+              : audioMuted
+              ? 'Monitor Muted'
+              : 'Monitor Audio On'}
           </button>
 
           <div className="flex items-center gap-2">

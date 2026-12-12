@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="DiscoveryTask" extends="Task">
+  <interface>
+    <field id="manualAddress" type="string" value="" />
+    <field id="hosts" type="array" />
+    <field id="statusText" type="string" value="" />
+    <field id="scanDone" type="boolean" value="false" />
+    <field id="manualResult" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="DiscoveryTask.brs" />
+</component>

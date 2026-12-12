@@ -116,8 +116,8 @@
                        (delegate.friendlyName && [delegate.friendlyName rangeOfString:@"DeckWrite"].location != NSNotFound);
     if (!isDeckWrite) return nil;
 
-    NSNumber *portNum = url.port ?: @3000;
-    NSString *baseUrl = [NSString stringWithFormat:@"%@://%@:%@", url.scheme ?: @"http", url.host ?: @"", portNum];
+    NSString *portPart = url.port ? [NSString stringWithFormat:@":%@", url.port] : @"";
+    NSString *baseUrl = [NSString stringWithFormat:@"%@://%@%@", url.scheme ?: @"http", url.host ?: @"", portPart];
     DWHost *host = [[DWHost alloc] init];
     host.baseUrl = baseUrl;
     host.friendlyName = delegate.friendlyName ?: [NSString stringWithFormat:@"DeckWrite (%@)", url.host];
@@ -289,16 +289,17 @@
         NSString *clean = [rawInput stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
         DWHost *result = nil;
         if (clean.length > 0) {
-            if (![clean hasPrefix:@"http://"] && ![clean hasPrefix:@"https://"]) {
+            BOOL hadScheme = [clean hasPrefix:@"http://"] || [clean hasPrefix:@"https://"];
+            if (!hadScheme) {
                 clean = [@"http://" stringByAppendingString:clean];
-            }
-            NSRange schemeEnd = [clean rangeOfString:@"://"];
-            NSString *afterScheme = schemeEnd.location != NSNotFound ? [clean substringFromIndex:schemeEnd.location + 3] : clean;
-            if ([afterScheme rangeOfString:@":"].location == NSNotFound) {
-                clean = [clean stringByAppendingString:@":3000"];
             }
             while ([clean hasSuffix:@"/"]) {
                 clean = [clean substringToIndex:clean.length - 1];
+            }
+            NSRange schemeEnd = [clean rangeOfString:@"://"];
+            NSString *afterScheme = schemeEnd.location != NSNotFound ? [clean substringFromIndex:schemeEnd.location + 3] : clean;
+            if (!hadScheme && [afterScheme rangeOfString:@":"].location == NSNotFound) {
+                clean = [clean stringByAppendingString:@":3000"];
             }
             result = [self syncFetchDeviceXml:[clean stringByAppendingString:@"/upnp/device.xml"] source:@"Manual / UPnP"];
             if (!result) {

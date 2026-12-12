@@ -572,6 +572,30 @@ async function startServer() {
     res.sendFile(iosPath);
   });
 
+  const rokuZipName = 'deckcast-1.1.0-roku.zip';
+
+  app.get('/api/package/roku/info', (_req, res) => {
+    try {
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(rokuZipName);
+      res.json({ available, filename, sizeBytes, sha256 });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to inspect Roku package.',
+      });
+    }
+  });
+
+  app.get('/api/package/roku', (_req, res) => {
+    const rokuPath = resolveDistArtifact(rokuZipName);
+    if (!fs.existsSync(rokuPath)) {
+      res.status(404).json({ error: 'DeckCast Roku channel has not been built yet.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${rokuZipName}"`);
+    res.sendFile(rokuPath);
+  });
+
   // --- Scheduling & UPnP / Legacy Mobile Remote Endpoints ---
   const normalizeStartPayload = (body: Partial<StartJobPayload>): StartJobPayload => {
     const parsedAudioBackend =
@@ -681,11 +705,17 @@ async function startServer() {
     '/upnp/control',
     express.text({ type: ['text/xml', 'application/xml', '*/*'], limit: '256kb' }),
     async (req, res) => {
-      const xml = typeof req.body === 'string' ? req.body : '';
+      const xml =
+        typeof req.body === 'string'
+          ? req.body
+          : Buffer.isBuffer(req.body)
+          ? req.body.toString('utf8')
+          : '';
       const soapHeader = String(req.headers.soapaction || '');
       const actionMatch =
         soapHeader.match(/#([A-Za-z0-9_]+)/) ||
         xml.match(/<u:([A-Za-z0-9_]+)/) ||
+        xml.match(/<(?:[a-zA-Z0-9_-]+:)?Body[^>]*>\s*<(?:[a-zA-Z0-9_-]+:)?([A-Za-z0-9_]+)/i) ||
         xml.match(/<([A-Za-z0-9_]+)\s+xmlns=/);
       const action = actionMatch ? actionMatch[1] : '';
 
@@ -818,6 +848,7 @@ async function startServer() {
           linuxAudioDevices: caps.linuxAudioDevices,
         },
         browserDevices: engine.getBrowserDevices(),
+        previewState: engine.getHardwarePreviewStatus(),
         schedules: engine.getScheduledRecordings(),
       });
     } catch (err) {
@@ -871,14 +902,16 @@ async function startServer() {
   });
 
   app.get('/api/remote/preview.pcm', (req, res) => {
+    req.socket?.setNoDelay(true);
     res.writeHead(200, {
       'Content-Type': 'audio/L16; rate=22050; channels=1',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       Connection: 'keep-alive',
     });
+    res.flushHeaders?.();
 
     const remove = engine.addRemoteAudioPcmListener((pcm) => {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         res.write(pcm);
       }
     });
@@ -889,14 +922,16 @@ async function startServer() {
   });
 
   app.get('/api/remote/preview.mp3', (req, res) => {
+    req.socket?.setNoDelay(true);
     res.writeHead(200, {
       'Content-Type': 'audio/mpeg',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       Connection: 'keep-alive',
     });
+    res.flushHeaders?.();
 
     const remove = engine.addRemoteAudioMp3Listener((mp3) => {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         res.write(mp3);
       }
     });
@@ -904,6 +939,73 @@ async function startServer() {
     req.on('close', () => {
       remove();
     });
+  });
+
+  // --- Roku DeckCast Synchronized Video + Mandatory Audio Live HLS Endpoints ---
+  app.get('/api/remote/roku/ping', (_req, res) => {
+    engine.markRokuViewerActive();
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      ok: true,
+      phase: engine.getState().phase,
+      previewState: engine.getHardwarePreviewStatus(),
+    });
+  });
+
+  app.post('/api/remote/roku/source', async (req, res) => {
+    try {
+      const videoDevice = validateVideoDevice(
+        String(req.body?.videoDevice || '')
+      );
+      const audioDevice = req.body?.audioDevice
+        ? validateAudioDeviceId(String(req.body.audioDevice))
+        : undefined;
+      const rawBackend = req.body?.audioBackend;
+      const audioBackend =
+        rawBackend === 'alsa' ||
+        rawBackend === 'avfoundation' ||
+        rawBackend === 'dshow'
+          ? rawBackend
+          : 'pulse';
+      await engine.startStandbyV4l2Preview(
+        videoDevice,
+        audioDevice,
+        audioBackend,
+        true
+      );
+      engine.markRokuViewerActive();
+      res.json({ success: true, previewState: engine.getHardwarePreviewStatus() });
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to switch capture source.',
+      });
+    }
+  });
+
+  app.get('/api/remote/roku/stream.m3u8', async (_req, res) => {
+    const playlist = await engine.readRokuPlaylist();
+    if (!playlist) {
+      res.status(503).send('Roku live HLS stream initializing — retry in 1s');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.send(playlist);
+  });
+
+  app.get('/api/remote/roku/:segment', (req, res) => {
+    const segName = String(req.params.segment || '');
+    const data = engine.readRokuSegment(segName);
+    if (!data) {
+      res.status(404).send('Segment not found');
+      return;
+    }
+    res.setHeader('Content-Type', 'video/mp2t');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.send(data);
   });
 
   app.get('/remote', (_req, res) => {
@@ -976,11 +1078,61 @@ async function startServer() {
 
   if (!useStaticDist) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr =
+      process.env.DISABLE_HMR === 'true' ||
+      Boolean(process.env.CONTROL_PLANE_PORT);
+
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) { return url; }
+export class ErrorOverlay {}
+`);
+      });
+    }
+
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+        ws: disableHmr ? false : ({ server } as any),
+        hmr: disableHmr ? false : { server },
       },
       appType: 'spa',
     });
@@ -1015,6 +1167,7 @@ async function startServer() {
   });
 
   const shutdown = () => {
+    engine.stopRokuHls();
     upnp.stop();
   };
   process.on('SIGTERM', shutdown);

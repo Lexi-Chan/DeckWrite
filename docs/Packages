@@ -5,14 +5,14 @@ Architecture: iphoneos-arm
 Section: Multimedia
 Maintainer: DeckWrite <hello@deckwrite.local>
 Author: DeckWrite
-Installed-Size: 450
+Installed-Size: 451
 Depends: firmware (>= 8.0)
 Filename: debs/deckwrite-remote_1.1.0_iphoneos-arm.deb
-Size: 137032
-MD5sum: e95c97046db3044fc18e4d3584810ad2
-SHA1: a51a6289bb75c0bb4c1a91a4249b4820bf46a0a6
-SHA256: 5c8a79a50bb28c1eb223d9d75f2824643add01d62556844f6fb4f573a3f102bf
-SHA512: 865c0fce3214932db9391d1430e8768ca16d7967150eda9317b74e6b51ac1f3b03e1defaed5e9bbd3a2398b773823e4ef913e6037dd97888aba81eef7f36f83a
+Size: 141754
+MD5sum: 8669eb9e36b4e5562d3c95a79b8ca67a
+SHA1: b77e5935a86fd78cbe031e7d337b03e37b854f39
+SHA256: b40b96687808173419dd2f6998cab89e83018702eb55491465ac52aa2694b45b
+SHA512: 38d98c937392bdbb8c21ecf50d4aafa4f75d0ea243332542d7ad5bce54b7af27ff424e57d28f58a82a6b7035263d976a5ae120dd15b7f665df276c3fecc9f85e
 Description: Remote UPnP deck control, 30 fps live preview (MJPEG + PCM audio), and recording scheduler for DeckWrite (Rootful iOS 8-16, iOS 8-27).
 
 Package: io.deckwrite.remote
@@ -22,12 +22,12 @@ Architecture: iphoneos-arm64
 Section: Multimedia
 Maintainer: DeckWrite <hello@deckwrite.local>
 Author: DeckWrite
-Installed-Size: 450
+Installed-Size: 451
 Depends: firmware (>= 8.0)
 Filename: debs/deckwrite-remote_1.1.0_iphoneos-arm64.deb
-Size: 137080
-MD5sum: 8e8b5b9287df50f62ad37c46adac8758
-SHA1: 2dc674a618f950c4d1e3958e916333ea8a7ffdf0
-SHA256: b6169bd33c4d69f906ecb84351555fee19c77e53e6f9d10c6f85b2550e31a9ea
-SHA512: be212d235efb28ba1f8fd17b5e8e1ff2148c24e72ac923d2aedc0730d9ca92f0aeada372edf296c728e8096f9a573a820daf35b7fb818c3b80d7c579e089fead
+Size: 141804
+MD5sum: 5143cf6de64d139b23fe716fceaf2c43
+SHA1: 8719b4f49d5d319b3b9d5510cb715c91e380fb85
+SHA256: 65fa47143e9829ca7deb1091bf2a74f77d603cfaef63c4549ab45de11f8c118a
+SHA512: 33db9b71df1b5b753a5a55602ef0733baa3c4dcd9c9bca92df96a28f5cdaf1645c4890618d72852b9518afdf9e8d746557864652c1b1c4ae4577d345b451ab69
 Description: Remote UPnP deck control, 30 fps live preview (MJPEG + PCM audio), and recording scheduler for DeckWrite (Rootless Dopamine/palera1n iOS 15-27, iOS 8-27).

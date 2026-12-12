@@ -161,6 +161,26 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const prevPhaseRef = useRef<string>('idle');
+  const sharedAudioCtxRef = useRef<AudioContext | null>(null);
+  const startingPreviewRef = useRef(false);
+
+  const prewarmAudioContext = useCallback(() => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!sharedAudioCtxRef.current || sharedAudioCtxRef.current.state === 'closed') {
+        sharedAudioCtxRef.current = new AudioCtx();
+      }
+      if (sharedAudioCtxRef.current.state === 'suspended') {
+        void sharedAudioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const durationSeconds = useMemo(
     () => Math.max(10, hours * 3600 + minutes * 60 + seconds),
@@ -371,6 +391,11 @@ export function App() {
         return null;
       }
 
+      if (startingPreviewRef.current) {
+        return mediaStream;
+      }
+      startingPreviewRef.current = true;
+
       // Stop old tracks cleanly
       if (mediaStream) {
         mediaStream.getTracks().forEach((t) => t.stop());
@@ -378,35 +403,50 @@ export function App() {
 
       const vidId = overrideVideoId ?? selectedBrowserVideoId;
       const audId = overrideAudioId ?? selectedBrowserAudioId;
+      const videoConstraint: MediaTrackConstraints | boolean = vidId
+        ? {
+            deviceId: { exact: vidId },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
+          }
+        : {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          };
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: vidId
-            ? {
-                deviceId: { exact: vidId },
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                frameRate: { ideal: 30 },
-              }
-            : {
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-              },
-          audio: audId
-            ? {
-                deviceId: { exact: audId },
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                channelCount: 2,
-                sampleRate: 48000,
-              }
-            : {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-              },
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: audId
+              ? {
+                  deviceId: { exact: audId },
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                  channelCount: { ideal: 2 },
+                  sampleRate: { ideal: 48000 },
+                }
+              : {
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                  channelCount: { ideal: 2 },
+                  sampleRate: { ideal: 48000 },
+                },
+          });
+        } catch (audioErr) {
+          // Retry with video-only so capture doesn't fail outright if USB audio input fails constraints
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: false,
+          });
+          const errMsg =
+            audioErr instanceof Error ? audioErr.message : 'audio device unavailable';
+          setPreviewError(`Video preview active without audio (${errMsg}).`);
+        }
 
         setMediaStream(stream);
         setPreviewActive(true);
@@ -421,6 +461,8 @@ export function App() {
         setPreviewError(msg);
         setPreviewActive(false);
         return null;
+      } finally {
+        startingPreviewRef.current = false;
       }
     },
     [
@@ -472,12 +514,13 @@ export function App() {
   }, [selectedLinuxAudio, selectedLinuxVideo]);
 
   const handleStartPreview = useCallback(async () => {
+    prewarmAudioContext();
     if (captureEngine === 'browser-stream') {
       await startBrowserPreview();
     } else {
       await startV4l2Preview();
     }
-  }, [captureEngine, startBrowserPreview, startV4l2Preview]);
+  }, [captureEngine, prewarmAudioContext, startBrowserPreview, startV4l2Preview]);
 
   const handleStopPreview = useCallback(async () => {
     if (isBusy) return;
@@ -501,8 +544,7 @@ export function App() {
 
     if (
       jobState.captureEngine === 'browser-stream' &&
-      jobState.phase === 'recording' &&
-      prevPhase !== 'recording'
+      jobState.phase === 'recording'
     ) {
       if (!mediaStream) {
         void startBrowserPreview(
@@ -563,16 +605,20 @@ export function App() {
     }
   }, [
     jobState.audioBitrateKbps,
+    jobState.browserAudioDeviceId,
+    jobState.browserVideoDeviceId,
     jobState.captureEngine,
     jobState.phase,
     jobState.videoBitrateKbps,
     mediaStream,
+    startBrowserPreview,
     startV4l2Preview,
   ]);
 
   const handleStartJob = async () => {
     setActionError(null);
     setActionNotice(null);
+    prewarmAudioContext();
     setStartingJob(true);
 
     try {
@@ -634,12 +680,30 @@ export function App() {
 
   const handleStopEarly = async () => {
     setActionError(null);
-    await fetch('/api/job/stop', { method: 'POST' });
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/job/stop', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to stop recording.');
+      if (data.state) setJobState(normalizeJobState(data.state));
+      setActionNotice('Stopping recording early and authoring DVD-Video...');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to stop recording.');
+    }
   };
 
   const handleAbort = async () => {
     setActionError(null);
-    await fetch('/api/job/abort', { method: 'POST' });
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/job/abort', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to abort job.');
+      if (data.state) setJobState(normalizeJobState(data.state));
+      setActionNotice('Abort signal sent to active job.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to abort job.');
+    }
   };
 
   const handleFormatOnly = async () => {
@@ -942,6 +1006,7 @@ export function App() {
                 durationSeconds={jobState.durationSeconds}
                 selectedVideoLabel={selectedVideoLabel}
                 selectedAudioLabel={selectedAudioLabel}
+                audioCtxRef={sharedAudioCtxRef}
                 remotePreviewRequested={remotePreviewRequested}
                 onRemotePreviewFrame={handleRemotePreviewFrame}
                 remoteAudioRequested={remoteAudioRequested}

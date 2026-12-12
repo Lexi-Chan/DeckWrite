@@ -694,6 +694,17 @@ if (doMobile) {
     writeZipArchive(iosDir, outIosZip, 'deckwrite-remote-ios');
     console.log(`Built ${outIosZip} (${fs.statSync(outIosZip).size} bytes)`);
   }
+
+  const rokuDir = path.join(rootDir, 'mobile', 'roku');
+  if (fs.existsSync(rokuDir)) {
+    const outRokuZip = path.join(
+      outDir,
+      `deckcast-${pkgVersion}-roku.zip`
+    );
+    // Roku Application Installer requires manifest at the root of the ZIP archive
+    writeZipArchive(rokuDir, outRokuZip, '');
+    console.log(`Built ${outRokuZip} (${fs.statSync(outRokuZip).size} bytes)`);
+  }
 }
 
 fs.rmSync(tempBuildDir, { recursive: true, force: true });

@@ -34,6 +34,9 @@
 @property (nonatomic, assign) BOOL audioPlaying;
 @property (nonatomic, assign) BOOL driveInitialized;
 @property (nonatomic, assign) BOOL devicesInitialized;
+@property (nonatomic, assign) BOOL engineInitialized;
+@property (nonatomic, copy) NSString *lastSchedulesKey;
+@property (nonatomic, strong) UILabel *noticeLabel;
 
 @property (nonatomic, copy) NSString *hostOs;
 @property (nonatomic, strong) NSDictionary *cachedCaps;
@@ -197,6 +200,18 @@
 
     self.streamer = [[DWMjpegStreamer alloc] init];
     self.audioStreamer = [[DWAudioStreamer alloc] init];
+
+    self.noticeLabel = [[UILabel alloc] init];
+    self.noticeLabel.backgroundColor = [UIColor colorWithRed:0.06 green:0.16 blue:0.12 alpha:0.95];
+    self.noticeLabel.textColor = [UIColor whiteColor];
+    self.noticeLabel.font = [UIFont boldSystemFontOfSize:12.5];
+    self.noticeLabel.textAlignment = NSTextAlignmentCenter;
+    self.noticeLabel.numberOfLines = 2;
+    self.noticeLabel.layer.cornerRadius = 8.0;
+    self.noticeLabel.clipsToBounds = YES;
+    self.noticeLabel.alpha = 0.0;
+    [self.view addSubview:self.noticeLabel];
+
     [self updateDeviceButtonTitles];
 }
 
@@ -237,6 +252,7 @@
     CGFloat w = self.view.bounds.size.width;
     CGFloat h = self.view.bounds.size.height;
     self.scrollView.frame = CGRectMake(0, 0, w, h);
+    self.noticeLabel.frame = CGRectMake(16.0, MAX(24.0, h - 72.0), w - 32.0, 44.0);
 
     CGFloat pad = 12.0;
     CGFloat cw = w - pad * 2;
@@ -579,6 +595,17 @@
         }
 
         NSDictionary *job = [json[@"jobState"] isKindOfClass:[NSDictionary class]] ? json[@"jobState"] : @{};
+        if (caps && !weakSelf.engineInitialized) {
+            weakSelf.engineInitialized = YES;
+            NSArray *vids = [caps[@"linuxVideoDevices"] isKindOfClass:[NSArray class]] ? caps[@"linuxVideoDevices"] : @[];
+            NSArray *bvids = (bdev && [bdev[@"videoDevices"] isKindOfClass:[NSArray class]]) ? bdev[@"videoDevices"] : @[];
+            NSString *curEng = [job[@"captureEngine"] isKindOfClass:[NSString class]] ? job[@"captureEngine"] : @"";
+            if (vids.count == 0 && (bvids.count > 0 || [curEng isEqualToString:@"browser-stream"])) {
+                weakSelf.engineSegment.selectedSegmentIndex = 1;
+                [weakSelf updateDeviceButtonTitles];
+            }
+        }
+
         NSString *phase = [[job[@"phase"] isKindOfClass:[NSString class]] ? job[@"phase"] : @"idle" uppercaseString];
         double mb = [job[@"tempMpgBytes"] doubleValue] / (1024.0 * 1024.0);
         NSInteger rem = [job[@"remainingSeconds"] integerValue];
@@ -591,8 +618,14 @@
         BOOL isPreFmt = [preFmt containsObject:weakSelf.driveField.text ?: @""];
         [weakSelf.recordNowButton setTitle:(isPreFmt ? @"Record & Burn" : @"Format, Record & Burn") forState:UIControlStateNormal];
 
-        weakSelf.schedules = [json[@"schedules"] isKindOfClass:[NSArray class]] ? json[@"schedules"] : @[];
-        [weakSelf layoutControls];
+        NSArray *nextScheds = [json[@"schedules"] isKindOfClass:[NSArray class]] ? json[@"schedules"] : @[];
+        NSData *schedData = [NSJSONSerialization dataWithJSONObject:nextScheds options:0 error:nil];
+        NSString *schedKey = schedData ? [[NSString alloc] initWithData:schedData encoding:NSUTF8StringEncoding] : @"";
+        if (![schedKey isEqualToString:(weakSelf.lastSchedulesKey ?: @"")]) {
+            weakSelf.lastSchedulesKey = schedKey;
+            weakSelf.schedules = nextScheds;
+            [weakSelf layoutControls];
+        }
     }];
 }
 
@@ -630,53 +663,64 @@
 
 - (void)onRecordNow {
     [self.view endEditing:YES];
+    [self showNotice:@"Starting recording..."];
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:[self buildPayloadDict] options:0 error:nil];
     NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
     NSString *inner = [NSString stringWithFormat:@"<PayloadJson>%@</PayloadJson>", [DWDeckClient escapeXml:jsonStr]];
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"StartRecording" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Recording started!"];
         [weakSelf refreshInfo];
     }];
 }
 
 - (void)onFormatNow {
     [self.view endEditing:YES];
+    [self showNotice:[NSString stringWithFormat:@"Formatting %@...", self.driveField.text ?: @""]];
     NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive><FormatMode>quick</FormatMode>", [DWDeckClient escapeXml:self.driveField.text]];
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"FormatDisc" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Disc formatted!"];
         [weakSelf refreshInfo];
     }];
 }
 
 - (void)onStopAuthor {
+    [self showNotice:@"Stopping recording & authoring DVD..."];
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"StopRecording" innerXml:@"" completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Authoring DVD-Video..."];
         [weakSelf refreshInfo];
     }];
 }
 
 - (void)onAbort {
+    [self showNotice:@"Aborting job..."];
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"AbortRecording" innerXml:@"" completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Abort signal sent."];
         [weakSelf refreshInfo];
     }];
 }
 
 - (void)onEject {
+    [self showNotice:[NSString stringWithFormat:@"Ejecting %@...", self.driveField.text ?: @""]];
     NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive>", [DWDeckClient escapeXml:self.driveField.text]];
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"EjectDisc" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Disc tray ejected."];
         [weakSelf refreshInfo];
     }];
 }
 
 - (void)onSchedule {
     [self.view endEditing:YES];
+    [self showNotice:@"Queueing scheduled recording..."];
     NSInteger delayMins = MAX(0, [self.delayField.text integerValue]);
     NSDictionary *schedObj = @{
         @"delayMinutes": @(delayMins),
@@ -688,6 +732,7 @@
     __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"ScheduleRecording" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
+        else [weakSelf showNotice:@"Scheduled recording queued."];
         [weakSelf refreshInfo];
     }];
 }
@@ -708,6 +753,18 @@
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];
     return YES;
+}
+
+- (void)showNotice:(NSString *)msg {
+    self.noticeLabel.text = msg ?: @"";
+    [self.view bringSubviewToFront:self.noticeLabel];
+    self.noticeLabel.alpha = 1.0;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([weakSelf.noticeLabel.text isEqualToString:(msg ?: @"")]) {
+            weakSelf.noticeLabel.alpha = 0.0;
+        }
+    });
 }
 
 - (void)showError:(NSString *)msg {

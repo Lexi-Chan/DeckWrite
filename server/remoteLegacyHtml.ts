@@ -197,6 +197,7 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
       <div class="row">
         <button class="btn btn-primary" id="startBtn" type="button" onclick="submitJob()">Format DVD-RW, Record &amp; Burn</button>
       </div>
+      <div id="actionMsgBox"></div>
     </div>
 
     <div class="card">
@@ -212,8 +213,12 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
   var audioPlaying = false;
   var snapshotTimer = null;
   var lastCapsKey = '';
+  var engineAutoPicked = false;
   var cachedCaps = null;
   var cachedBrowserDevices = null;
+  var pcmAbortCtrl = null;
+  var pcmCtx = null;
+  var pcmNextTime = 0;
 
   function byId(id) { return document.getElementById(id); }
 
@@ -254,8 +259,12 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
   }
 
   function setMessage(text, isErr) {
-    var box = byId('msgBox');
-    box.innerHTML = text ? '<div class="' + (isErr ? 'err' : 'ok') + '">' + escapeHtml(text) + '</div>' : '';
+    var html = text ? '<div class="' + (isErr ? 'err' : 'ok') + '">' + escapeHtml(text) + '</div>' : '';
+    byId('msgBox').innerHTML = html;
+    var actBox = byId('actionMsgBox');
+    if (actBox) {
+      actBox.innerHTML = html;
+    }
   }
 
   function populateSelect(el, items, fallbackLabel, fallbackVal) {
@@ -413,6 +422,16 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 
     if (caps) {
       byId('hostLabel').innerHTML = escapeHtml(caps.hostname || 'DeckWrite') + ' (' + escapeHtml(caps.hostOs || 'linux') + ') · UPnP Remote';
+      if (!engineAutoPicked) {
+        engineAutoPicked = true;
+        var hasDirect = (caps.linuxVideoDevices && caps.linuxVideoDevices.length > 0);
+        var hasBrowser = (cachedBrowserDevices && cachedBrowserDevices.videoDevices && cachedBrowserDevices.videoDevices.length > 0);
+        if (!hasDirect && hasBrowser) {
+          byId('engineSelect').value = 'browser-stream';
+        } else if (!hasDirect && st && st.captureEngine === 'browser-stream') {
+          byId('engineSelect').value = 'browser-stream';
+        }
+      }
       var nextKey = makeCapsKey(caps, cachedBrowserDevices);
       if (nextKey !== lastCapsKey) {
         lastCapsKey = nextKey;
@@ -474,24 +493,130 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
     });
   }
 
+  function stopWebAudioPcm() {
+    if (pcmAbortCtrl) {
+      try { pcmAbortCtrl.abort(); } catch (e) {}
+      pcmAbortCtrl = null;
+    }
+    if (pcmCtx) {
+      try { pcmCtx.close(); } catch (e2) {}
+      pcmCtx = null;
+    }
+    pcmNextTime = 0;
+  }
+
+  function startWebAudioPcm() {
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    pcmCtx = new AudioCtx();
+    if (pcmCtx.state === 'suspended') {
+      try { pcmCtx.resume(); } catch (e) {}
+    }
+    pcmNextTime = 0;
+    pcmAbortCtrl = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+    var fetchOpts = pcmAbortCtrl ? { signal: pcmAbortCtrl.signal, cache: 'no-store' } : { cache: 'no-store' };
+    var carry = -1;
+
+    window.fetch('/api/remote/preview.pcm?t=' + (new Date().getTime()), fetchOpts).then(function (resp) {
+      if (!resp.ok || !resp.body || !resp.body.getReader) {
+        throw new Error('HTTP ' + resp.status);
+      }
+      var reader = resp.body.getReader();
+      function pump() {
+        if (!audioPlaying || !pcmCtx) return;
+        reader.read().then(function (res) {
+          if (res.done || !audioPlaying || !pcmCtx) return;
+          var chunk = res.value;
+          if (chunk && chunk.length > 0) {
+            var bytes = chunk;
+            if (carry >= 0) {
+              var merged = new Uint8Array(chunk.length + 1);
+              merged[0] = carry;
+              merged.set(chunk, 1);
+              bytes = merged;
+              carry = -1;
+            }
+            var usable = bytes.length & ~1;
+            if (bytes.length > usable) {
+              carry = bytes[usable];
+            }
+            var samples = usable >> 1;
+            if (samples > 0) {
+              var buf = pcmCtx.createBuffer(1, samples, 22050);
+              var ch = buf.getChannelData(0);
+              for (var i = 0; i < samples; i++) {
+                var lo = bytes[i * 2];
+                var hi = bytes[i * 2 + 1];
+                var val = (hi << 8) | lo;
+                if (val >= 0x8000) val -= 0x10000;
+                ch[i] = val / 32768.0;
+              }
+              var now = pcmCtx.currentTime;
+              if (pcmNextTime < now || pcmNextTime > now + 0.8) {
+                pcmNextTime = now + 0.06;
+              }
+              var src = pcmCtx.createBufferSource();
+              src.buffer = buf;
+              src.connect(pcmCtx.destination);
+              src.start(pcmNextTime);
+              pcmNextTime += buf.duration;
+            }
+          }
+          pump();
+        }).catch(function () {});
+      }
+      pump();
+    }).catch(function (err) {
+      if (audioPlaying) {
+        byId('previewHint').innerHTML = 'PCM audio fallback to MP3 stream (' + escapeHtml(err && err.message ? err.message : 'stream') + ').';
+        stopWebAudioPcm();
+        startLegacyMp3Fallback();
+      }
+    });
+  }
+
+  function startLegacyMp3Fallback() {
+    var audEl = byId('audPreview');
+    audEl.style.display = 'block';
+    audEl.onerror = function () {
+      if (audioPlaying) {
+        byId('previewHint').innerHTML = 'Audio stream error — tap Stop &amp; Enable Audio Preview to retry.';
+      }
+    };
+    audEl.src = '/api/remote/preview.mp3?t=' + (new Date().getTime());
+    try {
+      var p = audEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function (e) {
+          byId('previewHint').innerHTML = 'Tap Play on the audio bar above (' + escapeHtml(e && e.message ? e.message : 'autoplay blocked') + ').';
+        });
+      }
+    } catch (e) {}
+  }
+
   window.toggleAudioPreview = function () {
     var audEl = byId('audPreview');
     var btn = byId('audToggleBtn');
     audioPlaying = !audioPlaying;
     if (audioPlaying) {
-      audEl.style.display = 'block';
-      audEl.src = '/api/remote/preview.mp3?t=' + (new Date().getTime());
-      try {
-        var p = audEl.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(function () {});
-        }
-      } catch (e) {}
       btn.innerHTML = 'Stop Audio Preview';
       btn.className = 'btn btn-green';
-      byId('previewHint').innerHTML = 'Audio preview active (/api/remote/preview.mp3). Tap Stop Audio Preview to mute.';
+      var supportsWebAudioPcm = Boolean(
+        window.fetch &&
+        window.ReadableStream &&
+        (window.AudioContext || window.webkitAudioContext)
+      );
+      if (supportsWebAudioPcm) {
+        audEl.style.display = 'none';
+        byId('previewHint').innerHTML = 'Low-latency PCM audio active (/api/remote/preview.pcm). Tap Stop Audio Preview to mute.';
+        startWebAudioPcm();
+      } else {
+        byId('previewHint').innerHTML = 'Audio preview active (/api/remote/preview.mp3). Tap Stop Audio Preview to mute.';
+        startLegacyMp3Fallback();
+      }
     } else {
+      stopWebAudioPcm();
       try { audEl.pause(); } catch (e2) {}
+      audEl.onerror = null;
       audEl.removeAttribute('src');
       try { audEl.load(); } catch (e3) {}
       audEl.style.display = 'none';
@@ -519,7 +644,7 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
   };
 
   window.formatNow = function () {
-    setMessage('Formatting disc...', false);
+    setMessage('Formatting disc in ' + byId('driveSelect').value + '...', false);
     xhrJson('POST', '/api/disc/format', {
       drive: byId('driveSelect').value,
       formatMode: 'quick'
@@ -528,32 +653,56 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
         setMessage('Format complete! Next start runs Record & Burn directly.', false);
         poll();
       } else {
-        setMessage((data && data.error) || 'Format failed', true);
+        setMessage((data && data.error) || ('Format failed (HTTP ' + code + ')'), true);
       }
     });
   };
 
   window.ejectNow = function () {
+    setMessage('Sending eject request for ' + byId('driveSelect').value + '...', false);
     xhrJson('POST', '/api/disc/eject', { drive: byId('driveSelect').value }, function (code, data) {
       if (code >= 200 && code < 300) {
         setMessage('Disc ejected.', false);
         poll();
       } else {
-        setMessage((data && data.error) || 'Eject failed', true);
+        setMessage((data && data.error) || ('Eject failed (HTTP ' + code + ')'), true);
       }
     });
   };
 
   window.stopEarly = function () {
-    xhrJson('POST', '/api/job/stop', {}, function () { poll(); });
+    setMessage('Stopping recording & authoring DVD...', false);
+    xhrJson('POST', '/api/job/stop', {}, function (code, data) {
+      if (code >= 200 && code < 300) {
+        setMessage('Stopping recording & authoring DVD-Video.', false);
+        poll();
+      } else {
+        setMessage((data && data.error) || ('Stop failed (HTTP ' + code + ')'), true);
+      }
+    });
   };
 
   window.abortJob = function () {
-    xhrJson('POST', '/api/job/abort', {}, function () { poll(); });
+    setMessage('Aborting active job...', false);
+    xhrJson('POST', '/api/job/abort', {}, function (code, data) {
+      if (code >= 200 && code < 300) {
+        setMessage('Abort signal sent.', false);
+        poll();
+      } else {
+        setMessage((data && data.error) || ('Abort failed (HTTP ' + code + ')'), true);
+      }
+    });
   };
 
   window.cancelSchedule = function (id) {
-    xhrJson('POST', '/api/schedule/' + encodeURIComponent(id) + '/cancel', {}, function () { poll(); });
+    xhrJson('POST', '/api/schedule/' + encodeURIComponent(id) + '/cancel', {}, function (code, data) {
+      if (code >= 200 && code < 300) {
+        setMessage('Scheduled recording cancelled.', false);
+        poll();
+      } else {
+        setMessage((data && data.error) || 'Failed to cancel schedule.', true);
+      }
+    });
   };
 
   window.submitJob = function () {
@@ -584,21 +733,23 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
     }
 
     if (delayMins > 0) {
+      setMessage('Queueing scheduled recording...', false);
       xhrJson('POST', '/api/schedule', { delayMinutes: delayMins, payload: payload }, function (code, data) {
         if (code >= 200 && code < 300) {
           setMessage('Recording scheduled in +' + delayMins + ' min.', false);
           poll();
         } else {
-          setMessage((data && data.error) || 'Failed to schedule recording.', true);
+          setMessage((data && data.error) || ('Failed to schedule recording (HTTP ' + code + ').'), true);
         }
       });
     } else {
+      setMessage('Starting recording job...', false);
       xhrJson('POST', '/api/job/start', payload, function (code, data) {
         if (code >= 200 && code < 300) {
           setMessage('Job started!', false);
           poll();
         } else {
-          setMessage((data && data.error) || 'Failed to start job.', true);
+          setMessage((data && data.error) || ('Failed to start job (HTTP ' + code + ').'), true);
         }
       });
     }

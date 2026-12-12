@@ -3,27 +3,27 @@ Label: DeckWrite
 Suite: stable
 Version: 1.1.0
 Codename: deckwrite
-Date: Tue, 08 Dec 2026 21:10:25 +0000
+Date: Sat, 12 Dec 2026 13:42:08 +0000
 Architectures: iphoneos-arm iphoneos-arm64
 Components: main
 Description: DeckWrite Remote (iOS 8-27 rootful & rootless) repository for Cydia, Zebra, and Sileo.
 MD5Sum:
- 3d7b184a2f1edcb17337550cdc207337             1503 Packages
- b9520890192d1aeecc955f5f4f684707              861 Packages.bz2
- 69102456023a21c2c7e1cb8d2145ab59              728 Packages.gz
- 593ae89f2fb09ef2e640a0e1856154ec              800 Packages.xz
+ c9f8e9bbdd44828dde1370919f568aee             1503 Packages
+ ed6c40a6955a2e0e3b09a72aa3ca17ad              852 Packages.bz2
+ 4135c227a7ad7761037c51f4f4054262              728 Packages.gz
+ 927cd9008b0e5e71e6a18ae4eb943118              796 Packages.xz
 SHA1:
- 539d77670e21fdeee1205b07cd0c76e93fc4873f             1503 Packages
- a04885e62cd6841e92f607a2501525c45b951273              861 Packages.bz2
- a61b0425cde9c7a66e8a753c91d320ac50e9d66e              728 Packages.gz
- e5f8d39612b8082fce87dc14b7807964aebb0229              800 Packages.xz
+ 80693f12134bfbb7b591abd70950216b5b0b995b             1503 Packages
+ 4df52d07abc47cabbd46b3974c2c4d84c21f5b5e              852 Packages.bz2
+ ef3904e3f714c469116bcf6ba48f7578bc2b474c              728 Packages.gz
+ f48e62ffe5877228dce3897b3044c0b6ff8607b5              796 Packages.xz
 SHA256:
- 97c9e0ef39a1dc40254ff38e7b6363616754ee053ab6f3b05a86e50f155b221a             1503 Packages
- 035c8a8cac7cb123f4c552388a95903c59f5c69f1cf43491a9b58cd49843d246              861 Packages.bz2
- 6e4ada31bb874a995e75a8e4ad6b04d2b4ae38a8b98e3feaca4b4c10eb3818e0              728 Packages.gz
- 96749f1d8cfb1a2a252e01b326323e5153c13d45b51c61ebcba4d834350ffec0              800 Packages.xz
+ 230cbe5418d269e4602fc597ce3cf333be6c1d21b3e20999f93c93bcf00edbf0             1503 Packages
+ 7eacd8c9add842363965aa735b6884e679b9454f3574a7d2a428647422d289a1              852 Packages.bz2
+ 84f7edf9305890d38cdc04ef7b089af80665b75b348afad7234c14caaae80a6a              728 Packages.gz
+ 7d313eaa35f62064c33d8dba0c04a446e8f13c612900c338d0669ef6560d5f17              796 Packages.xz
 SHA512:
- 30babb04a02c8f756f52163326f06a62704719bc32c9792dc24d1f36b1d2e978bd783d440cf9f3c836bf6e00f10c9a77a8a450e4caa459cc7d790a55762466a2             1503 Packages
- 7d8f8c8eeb3dc9756d7f5e4857db6cd0a200d39df7ae94aa05292dd8762fe549c80c37f19da8e62791957049d977bbc227df4edf1e32da399a60d587a9d703fd              861 Packages.bz2
- a9bbbb491ad9e4d0dd7fcc7cb840cf3a50ba889ca95a5d162656e23cfe89ee80ced3a9f2840f0ecf091a52998dafb3afdba8d6ba7ad03a5fedd814e1ae4b9ecb              728 Packages.gz
- ca4f08b618dd910615003d5101972d21e590d4c274cfc3a40e8ab8fb8deea0515a5a1b5660ee31cd83061ca1fd523239355ee8df9727dd4c9091b882dd1bbe74              800 Packages.xz
+ bfd012d29a9d98b01a7df483bff11f9f571630554b0e4bacb8ba6745d3366ce929395d8a7ad2dc1f26e8b7d0d0a964bd93822b24ded39855191ca74ff4ae61b4             1503 Packages
+ dcbf7107b4e323338092e5d233ac6b53a342a35fd7cdbe070986639ee80ffde62c5947bbdfd917dbb50fa2f59ba281ed9bd0cf55b25f7a277d4151f0a4349be5              852 Packages.bz2
+ c25ba239a7521c4984b64175e449a6fd3f42bc6ad5a8bb5b0630d6c932f7817c755c65b94584997d621779a5aa081071150d56976478ce4a3bc084b3e7cb43c4              728 Packages.gz
+ d5dd5067f88e57186cb5ca9a141eeb988675dd2866b093cd43336b87add69a5160ab6cc83afc4579fa3b1ab6ee3484cbc9437d4821e985c9bead794fbe72aa05              796 Packages.xz

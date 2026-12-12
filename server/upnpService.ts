@@ -32,20 +32,26 @@ export function listLanIpv4Addresses(): Array<{
   address: string;
   netmask: string;
 }> {
-  const result: Array<{ address: string; netmask: string }> = [];
+  const all: Array<{ address: string; netmask: string }> = [];
   const ifaces = os.networkInterfaces();
   for (const entries of Object.values(ifaces)) {
     if (!entries) continue;
     for (const info of entries) {
       if (info.family === 'IPv4' && !info.internal && info.address) {
-        result.push({
+        all.push({
           address: info.address,
           netmask: info.netmask || '255.255.255.0',
         });
       }
     }
   }
-  return result;
+  const nonLinkLocal = all.filter((n) => !n.address.startsWith('169.254.'));
+  const pool = nonLinkLocal.length > 0 ? nonLinkLocal : all;
+  const isRfc1918 = (ip: string) =>
+    ip.startsWith('192.168.') ||
+    ip.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  return pool.sort((a, b) => Number(isRfc1918(b.address)) - Number(isRfc1918(a.address)));
 }
 
 export function pickInterfaceIpForPeer(peerIp?: string): string {
@@ -61,14 +67,7 @@ export function pickInterfaceIpForPeer(peerIp?: string): string {
       }
     }
   }
-  // Prefer private RFC1918 LAN IPv4 addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
-  const rfc1918 = nics.find(
-    (n) =>
-      n.address.startsWith('192.168.') ||
-      n.address.startsWith('10.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(n.address)
-  );
-  return rfc1918 ? rfc1918.address : nics[0].address;
+  return nics[0].address;
 }
 
 export class UpnpService {
@@ -375,6 +374,7 @@ export class UpnpService {
     <deckwrite:previewJpegPath>/api/remote/preview.jpg</deckwrite:previewJpegPath>
     <deckwrite:previewAudioPath>/api/remote/preview.mp3</deckwrite:previewAudioPath>
     <deckwrite:previewPcmPath>/api/remote/preview.pcm</deckwrite:previewPcmPath>
+    <deckwrite:previewHlsPath>/api/remote/roku/stream.m3u8</deckwrite:previewHlsPath>
     <serviceList>
       <service>
         <serviceType>${SERVICE_TYPE}</serviceType>

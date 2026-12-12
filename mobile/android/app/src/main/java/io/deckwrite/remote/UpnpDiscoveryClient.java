@@ -155,14 +155,17 @@ public class UpnpDiscoveryClient {
     public static DeckHost probeManualHost(String rawInput) {
         String clean = rawInput == null ? "" : rawInput.trim();
         if (clean.isEmpty()) return null;
-        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+        boolean hadScheme = clean.startsWith("http://") || clean.startsWith("https://");
+        if (!hadScheme) {
             clean = "http://" + clean;
-        }
-        if (clean.indexOf(':', 7) < 0) {
-            clean = clean + ":3000";
         }
         while (clean.endsWith("/")) {
             clean = clean.substring(0, clean.length() - 1);
+        }
+        int schemeSep = clean.indexOf("://");
+        String authority = schemeSep >= 0 ? clean.substring(schemeSep + 3) : clean;
+        if (!hadScheme && authority.indexOf(':') < 0) {
+            clean = clean + ":3000";
         }
         DeckHost host = fetchDeviceXml(clean + "/upnp/device.xml", "Manual / UPnP");
         if (host != null) return host;
@@ -216,8 +219,8 @@ public class UpnpDiscoveryClient {
             if (!"DeckWrite".equalsIgnoreCase(manufacturer) && (friendlyName == null || !friendlyName.contains("DeckWrite"))) {
                 return null;
             }
-            int port = url.getPort() > 0 ? url.getPort() : 3000;
-            String baseUrl = url.getProtocol() + "://" + url.getHost() + ":" + port;
+            String portPart = url.getPort() > 0 ? (":" + url.getPort()) : "";
+            String baseUrl = url.getProtocol() + "://" + url.getHost() + portPart;
             return new DeckHost(
                 baseUrl,
                 friendlyName != null ? friendlyName : "DeckWrite (" + url.getHost() + ")",

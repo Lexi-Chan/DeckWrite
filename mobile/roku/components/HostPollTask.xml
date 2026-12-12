@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HostPollTask" extends="Task">
+  <interface>
+    <field id="baseUrl" type="string" value="" />
+    <field id="active" type="boolean" value="true" />
+    <field id="hostInfo" type="assocarray" />
+    <field id="pingResult" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="HostPollTask.brs" />
+</component>

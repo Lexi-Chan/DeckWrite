@@ -107,8 +107,8 @@
 
 @end
 
-static const UInt32 DWPcmBufferBytes = 4096;
-static const int DWPcmBufferCount = 4;
+static const UInt32 DWPcmBufferBytes = 2048;
+static const int DWPcmBufferCount = 6;
 
 @interface DWAudioStreamer () <NSURLSessionDataDelegate> {
     AudioQueueRef _queue;
@@ -148,6 +148,7 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
 }
 
 - (void)configurePlaybackAudioSession {
+    dlopen("/System/Library/Frameworks/AVFAudio.framework/AVFAudio", RTLD_LAZY);
     dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
     Class sessionCls = NSClassFromString(@"AVAudioSession");
     if (!sessionCls) return;
@@ -273,11 +274,14 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
         [self.pcmBuffer replaceBytesInRange:NSMakeRange(0, take) withBytes:NULL length:0];
 
         if (AudioQueueEnqueueBuffer(_queue, buf, 0, NULL) != noErr) {
+            [self.freeBuffers addObject:val];
             break;
         }
-        if (!self.queueStarted) {
+    }
+    if (!self.queueStarted && (DWPcmBufferCount - (int)self.freeBuffers.count) >= 2) {
+        OSStatus startStatus = AudioQueueStart(_queue, NULL);
+        if (startStatus == noErr) {
             self.queueStarted = YES;
-            AudioQueueStart(_queue, NULL);
         }
     }
 }
@@ -350,7 +354,7 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     req.HTTPMethod = @"POST";
-    req.timeoutInterval = 25.0;
+    req.timeoutInterval = 90.0;
     req.HTTPBody = [envelope dataUsingEncoding:NSUTF8StringEncoding];
     [req setValue:@"text/xml; charset=\"utf-8\"" forHTTPHeaderField:@"Content-Type"];
     [req setValue:[NSString stringWithFormat:@"\"urn:deckwrite-io:service:RecorderControl:1#%@\"", action] forHTTPHeaderField:@"SOAPAction"];
@@ -362,8 +366,22 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
         if (!outErr && [response isKindOfClass:[NSHTTPURLResponse class]]) {
             NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
             if (status >= 400) {
-                NSString *txt = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"SOAP fault";
-                outErr = [NSError errorWithDomain:@"DeckWriteUPnP" code:status userInfo:@{ NSLocalizedDescriptionKey: txt }];
+                NSString *txt = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+                NSString *cleanMsg = txt ?: [NSString stringWithFormat:@"HTTP %ld", (long)status];
+                if (txt) {
+                    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"<(?:[a-zA-Z0-9_-]+:)?errorDescription[^>]*>([\\s\\S]*?)</(?:[a-zA-Z0-9_-]+:)?errorDescription>" options:NSRegularExpressionCaseInsensitive error:nil];
+                    NSTextCheckingResult *m = [re firstMatchInString:txt options:0 range:NSMakeRange(0, txt.length)];
+                    if (m && m.numberOfRanges > 1) {
+                        NSString *desc = [txt substringWithRange:[m rangeAtIndex:1]];
+                        desc = [desc stringByReplacingOccurrencesOfString:@"&lt;" withString:@"<"];
+                        desc = [desc stringByReplacingOccurrencesOfString:@"&gt;" withString:@">"];
+                        desc = [desc stringByReplacingOccurrencesOfString:@"&quot;" withString:@"\""];
+                        desc = [desc stringByReplacingOccurrencesOfString:@"&apos;" withString:@"'"];
+                        desc = [desc stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+                        cleanMsg = [desc stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    }
+                }
+                outErr = [NSError errorWithDomain:@"DeckWriteUPnP" code:status userInfo:@{ NSLocalizedDescriptionKey: cleanMsg }];
             }
         }
         if (completion) {

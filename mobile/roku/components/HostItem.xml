@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HostItem" extends="Group">
+  <interface>
+    <field id="itemContent" type="node" onChange="onContentChanged" />
+    <field id="focusPercent" type="float" onChange="onFocusChanged" />
+    <field id="itemHasFocus" type="boolean" onChange="onFocusChanged" />
+  </interface>
+  <script type="text/brightscript" uri="HostItem.brs" />
+  <children>
+    <Rectangle id="cardBg" width="1720" height="120" color="#12151B" />
+    <Rectangle id="cardBorderTop" width="1720" height="2" color="#222834" translation="[0, 0]" />
+    <Rectangle id="cardBorderBottom" width="1720" height="2" color="#222834" translation="[0, 118]" />
+    <Rectangle id="accentBar" width="8" height="120" color="#10B981" translation="[0, 0]" />
+
+    <Label
+      id="nameLabel"
+      translation="[36, 18]"
+      width="1020"
+      height="42"
+      text="DeckWrite Host"
+      color="#F8FAFC"
+      font="font:MediumBoldSystemFont"
+    />
+
+    <Label
+      id="metaLabel"
+      translation="[36, 68]"
+      width="1080"
+      height="34"
+      text="192.168.1.10:3000"
+      color="#94A3B8"
+      font="font:SmallestSystemFont"
+    />
+
+    <Rectangle id="statusBg" width="230" height="40" color="#064E3B" translation="[1454, 18]" />
+    <Label
+      id="statusLabel"
+      translation="[1454, 24]"
+      width="230"
+      height="32"
+      horizAlign="center"
+      text="CAPTURE READY"
+      color="#6EE7B7"
+      font="font:SmallestBoldSystemFont"
+    />
+
+    <Label
+      id="captureHintLabel"
+      translation="[1140, 68]"
+      width="544"
+      height="34"
+      horizAlign="right"
+      text="Press OK to Watch Live A/V"
+      color="#CBD5E1"
+      font="font:SmallestSystemFont"
+    />
+  </children>
+</component>

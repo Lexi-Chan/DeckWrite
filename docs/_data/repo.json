@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T21:10:27.627Z",
+  "generatedAt": "2026-12-12T13:42:08.916Z",
   "version": "1.1.0",
   "baseUrl": null,
   "gpgSigned": false,
@@ -12,8 +12,8 @@
       "flavor": "Rootful (Cydia / Sileo / Zebra, iOS 8-16)",
       "filename": "deckwrite-remote_1.1.0_iphoneos-arm.deb",
       "urlPath": "debs/deckwrite-remote_1.1.0_iphoneos-arm.deb",
-      "size": 137032,
-      "sha256": "5c8a79a50bb28c1eb223d9d75f2824643add01d62556844f6fb4f573a3f102bf"
+      "size": 141754,
+      "sha256": "b40b96687808173419dd2f6998cab89e83018702eb55491465ac52aa2694b45b"
     },
     {
       "package": "io.deckwrite.remote",
@@ -23,8 +23,8 @@
       "flavor": "Rootless (Dopamine / palera1n, iOS 15-27)",
       "filename": "deckwrite-remote_1.1.0_iphoneos-arm64.deb",
       "urlPath": "debs/deckwrite-remote_1.1.0_iphoneos-arm64.deb",
-      "size": 137080,
-      "sha256": "b6169bd33c4d69f906ecb84351555fee19c77e53e6f9d10c6f85b2550e31a9ea"
+      "size": 141804,
+      "sha256": "65fa47143e9829ca7deb1091bf2a74f77d603cfaef63c4549ab45de11f8c118a"
     }
   ],
   "debianPackages": [
@@ -35,8 +35,8 @@
       "depends": "nodejs (>= 18), ffmpeg, dvdauthor, dvd+rw-tools, genisoimage | xorriso, eject, v4l-utils, alsa-utils",
       "filename": "deckwrite_1.1.0_all.deb",
       "urlPath": "debian/pool/main/d/deckwrite/deckwrite_1.1.0_all.deb",
-      "size": 382472,
-      "sha256": "6941c0f6316561f33b89baeb6d2460162df4495bca6570bb7d0fd228b4d0e9fa"
+      "size": 385528,
+      "sha256": "4a748e134c9a5167500dd87d58642c1f68c892c7cb5b5867ad1c67e5590eaa2c"
     }
   ],
   "extraDownloads": []

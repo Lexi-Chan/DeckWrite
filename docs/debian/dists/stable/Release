@@ -3,15 +3,15 @@ Label: DeckWrite APT Repository
 Suite: stable
 Codename: stable
 Version: 1.1.0
-Date: Tue, 08 Dec 2026 21:10:25 +0000
+Date: Sat, 12 Dec 2026 13:42:08 +0000
 Architectures: all amd64 arm64 armhf i386
 Components: main
 Description: DeckWrite real-time DVD-Video recorder & burner APT repository for Debian, Ubuntu, and Raspberry Pi OS.
 MD5Sum:
- 97953c69f9eb3fb35fa8c2491bf3b2a1             1185 main/binary-all/Packages
- 231c1211b7ad1d53a6baa7841d89ee4e              819 main/binary-all/Packages.bz2
- 148a8ba749d07941534a6f9031e65661              780 main/binary-all/Packages.gz
- 34b5e05ab31205c0b9e87ff978ddc6a7              864 main/binary-all/Packages.xz
+ 54c4a58bd45ba5e1b755faf9da3df14d             1185 main/binary-all/Packages
+ 9519ef06734f45892eb59119914a756d              823 main/binary-all/Packages.bz2
+ 1b24b405898e89f65ef1a04c31f2b3ff              779 main/binary-all/Packages.gz
+ 6b3624ed7cf8ce2383c6fd2a76f8d6af              864 main/binary-all/Packages.xz
  d41d8cd98f00b204e9800998ecf8427e                0 main/binary-amd64/Packages
  4059d198768f9f8dc9372dc1c54bc3c3               14 main/binary-amd64/Packages.bz2
  4a4dd3598707603b3f76a2378a4504aa               20 main/binary-amd64/Packages.gz
@@ -29,10 +29,10 @@ MD5Sum:
  4a4dd3598707603b3f76a2378a4504aa               20 main/binary-i386/Packages.gz
  8dc5aea5b03dff8595f096f9e368e888               32 main/binary-i386/Packages.xz
 SHA1:
- 135adf41ab5873af93c2d52a89bf2afd0e2842f0             1185 main/binary-all/Packages
- 75c2a621ac65ce61e72c1c90347b36d87829a305              819 main/binary-all/Packages.bz2
- 53f8267df92063798387b0ee500602b0680e64fe              780 main/binary-all/Packages.gz
- e4cfa90f12c84974bc8b6ebd496501631554ea34              864 main/binary-all/Packages.xz
+ 627b1c49fa9db4919148abfb83f22a036fc238b7             1185 main/binary-all/Packages
+ 291724e8475c224b526047e43f2e48ff88cba8e0              823 main/binary-all/Packages.bz2
+ 4f46dcf889b76b35bd98b3ba6bd291b009ac9b3f              779 main/binary-all/Packages.gz
+ 9c04106a9630285b95ecc5ee191c763150af1e12              864 main/binary-all/Packages.xz
  da39a3ee5e6b4b0d3255bfef95601890afd80709                0 main/binary-amd64/Packages
  64a543afbb5f4bf728636bdcbbe7a2ed0804adc2               14 main/binary-amd64/Packages.bz2
  a0fddd5458378c1bf3c10dd2f5c060d1347741ed               20 main/binary-amd64/Packages.gz
@@ -50,10 +50,10 @@ SHA1:
  a0fddd5458378c1bf3c10dd2f5c060d1347741ed               20 main/binary-i386/Packages.gz
  9746882f4236fa1c3a8f86be2f1d9c46680c0b10               32 main/binary-i386/Packages.xz
 SHA256:
- 24c5940d8297662f6502c5fa18ee4047caebfe8204fc20f1ad43f17c482b1ca6             1185 main/binary-all/Packages
- 9a150ce2feea056abbc087bbd1faebfcea6173abf8d4712e37a4e47bad2f73b9              819 main/binary-all/Packages.bz2
- fa74a1ff0ea716ab41bf1a130c8b2ddca2991484be6625318f7634651e6bea56              780 main/binary-all/Packages.gz
- ef751c3f5bf0eea2dfb94cd1dcdf7f93981bbb5e300ada1d8cc0c54e9de93dbb              864 main/binary-all/Packages.xz
+ 0306bf57e8d8b7c634f4934f33b462e72a845a27eae4b51e099f9d9a92264239             1185 main/binary-all/Packages
+ f8f2e363c13ee1dfedc580916be485c61694ac04dd7ce232ae5c8e978e24eb3d              823 main/binary-all/Packages.bz2
+ b241e0c163b6f87965122f8918d8f7bf9412904728319c8e771f62fe2459ae8a              779 main/binary-all/Packages.gz
+ 48f09d3c3efea328aeca3cecbfd66c949e3a8d299d614dffd1701130571c499f              864 main/binary-all/Packages.xz
  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855                0 main/binary-amd64/Packages
  d3dda84eb03b9738d118eb2be78e246106900493c0ae07819ad60815134a8058               14 main/binary-amd64/Packages.bz2
  f61f27bd17de546264aa58f40f3aafaac7021e0ef69c17f6b1b4cd7664a037ec               20 main/binary-amd64/Packages.gz
@@ -71,10 +71,10 @@ SHA256:
  f61f27bd17de546264aa58f40f3aafaac7021e0ef69c17f6b1b4cd7664a037ec               20 main/binary-i386/Packages.gz
  0040f94d11d0039505328a90b2ff48968db873e9e7967307631bf40ef5679275               32 main/binary-i386/Packages.xz
 SHA512:
- 7c874d9236a792346bdadb4695df7a4c4beb244b3f15d7236d9bd049ade34fbe3eaff79cd621dad3e699decfd9a7da0efd68633eae2b9895701a5df9ef567be0             1185 main/binary-all/Packages
- a88a1b0f3f9ec5d535883d41e3ab4c41d1ed54c892cf8d44c71caf49a046c4e8c15519e4073743b278db514a000c8454f6fcdf2c173b69e5d02b2a34d5d927d8              819 main/binary-all/Packages.bz2
- dd7be77aad3619d3a71641e5b0558a47a70299eb443f07c797e659414512db8e61084570411f96a750723f4804920fcb9a64139bea4a285c398f5bbdf72ee630              780 main/binary-all/Packages.gz
- 5350eacd5c5a8175ea3923d9c55a48352322d09cf0de5ca18bbe2d3c8fc44e9764afd3783c61bc6de447d6eef1de1c44fed9fc5dabf9427241070ac48d1b4186              864 main/binary-all/Packages.xz
+ 2618b9250522a64e67c9099501b5f096c0f602a54ae875d0397343e25a44596d967af45182a4488a24245bb3bde3f80c22cb9b296d795706c086132f9df89ab5             1185 main/binary-all/Packages
+ 2f93ac3d6741de7d7e86d8c1f033c4ef813248877071bc4b7f463cc2144f179edff24f0593a3d33f701030b24bf88bb7f245ccebd5d644d71c059353f4bd9456              823 main/binary-all/Packages.bz2
+ 2bc405f75f88abe80614d7059a2bd22cf856ad84d335d63a5afa38f240fe9378f81516439110372c98e3a13061ef8e861c7512dcb41c68225fbf4f429cac41fd              779 main/binary-all/Packages.gz
+ b8e17cb2bdb72cc38a93d63912c71887c50a7d517ebddb4ceec4a9a0104b0dcbe85b5f18ed0a30b6928c8900e90aaf44050acd79e5626efdaa14a085dda98f03              864 main/binary-all/Packages.xz
  cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e                0 main/binary-amd64/Packages
  6de201dfed1d45412509c65deb34690dc2d09c6aafccfe491fd2f440f92842b9c755b61dc7bcdd4cc0c9f18cf46c2b3a1241e99c4c2a33fff5555e7b2f0b6348               14 main/binary-amd64/Packages.bz2
  1b46b9b08d5b338be9d732a1724795b2eab63daffde377218727c90857b79fe6a47bceed495117fcde60f7339812ef75ef4c69f82dd79fb69b6cbf8006b521f2               20 main/binary-amd64/Packages.gz

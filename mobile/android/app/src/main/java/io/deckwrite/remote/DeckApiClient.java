@@ -3,13 +3,54 @@ package io.deckwrite.remote;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class DeckApiClient {
+
+    private static final Pattern SOAP_ERR_DESC = Pattern.compile("<(?:[a-zA-Z0-9_-]+:)?errorDescription[^>]*>([\\s\\S]*?)</(?:[a-zA-Z0-9_-]+:)?errorDescription>", Pattern.CASE_INSENSITIVE);
+
+    private static String readBody(HttpURLConnection conn, int code) {
+        try {
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (stream == null && code >= 400) {
+                stream = conn.getInputStream();
+            }
+            if (stream == null) return "";
+            BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String extractSoapError(String xml, int code) {
+        if (xml != null && !xml.isEmpty()) {
+            Matcher m = SOAP_ERR_DESC.matcher(xml);
+            if (m.find()) {
+                return m.group(1)
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+                    .replace("&amp;", "&")
+                    .trim();
+            }
+            return xml;
+        }
+        return "HTTP " + code;
+    }
 
     public static JSONObject getRemoteInfo(String baseUrl) throws Exception {
         return getJson(baseUrl + "/api/remote/info");
@@ -32,7 +73,7 @@ public class DeckApiClient {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(4000);
-            conn.setReadTimeout(25000);
+            conn.setReadTimeout(90000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
             conn.setRequestProperty("SOAPAction", "\"urn:deckwrite-io:service:RecorderControl:1#" + action + "\"");
@@ -44,19 +85,11 @@ public class DeckApiClient {
             os.close();
 
             int code = conn.getResponseCode();
-            BufferedReader br = new BufferedReader(new InputStreamReader(
-                code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
-                StandardCharsets.UTF_8
-            ));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
-            }
+            String body = readBody(conn, code);
             if (code >= 400) {
-                throw new Exception("UPnP action failed (" + code + "): " + sb.toString());
+                throw new Exception(extractSoapError(body, code));
             }
-            return sb.toString();
+            return body;
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -70,17 +103,8 @@ public class DeckApiClient {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(6000);
             int code = conn.getResponseCode();
-            BufferedReader br = new BufferedReader(new InputStreamReader(
-                code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
-                StandardCharsets.UTF_8
-            ));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
-            }
-            String body = sb.toString();
-            JSONObject obj = new JSONObject(body);
+            String body = readBody(conn, code);
+            JSONObject obj = body.trim().startsWith("{") ? new JSONObject(body) : new JSONObject();
             if (code >= 400) {
                 throw new Exception(obj.optString("error", "HTTP " + code));
             }
@@ -97,7 +121,7 @@ public class DeckApiClient {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(3500);
-            conn.setReadTimeout(20000);
+            conn.setReadTimeout(30000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
@@ -108,16 +132,8 @@ public class DeckApiClient {
             os.close();
 
             int code = conn.getResponseCode();
-            BufferedReader br = new BufferedReader(new InputStreamReader(
-                code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
-                StandardCharsets.UTF_8
-            ));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
-            }
-            JSONObject obj = new JSONObject(sb.toString());
+            String body = readBody(conn, code);
+            JSONObject obj = body.trim().startsWith("{") ? new JSONObject(body) : new JSONObject();
             if (code >= 400) {
                 throw new Exception(obj.optString("error", "HTTP " + code));
             }

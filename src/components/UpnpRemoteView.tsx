@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Smartphone,
   Trash2,
+  Tv,
 } from 'lucide-react';
 import type {
   ActiveJobState,
@@ -85,6 +86,7 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [androidInfo, setAndroidInfo] = useState<PackageInfo | null>(null);
   const [iosInfo, setIosInfo] = useState<PackageInfo | null>(null);
+  const [rokuInfo, setRokuInfo] = useState<PackageInfo | null>(null);
 
   // Schedule form state (explicitly asks for Video & Audio capture devices)
   const [scheduleMode, setScheduleMode] = useState<'delay' | 'exact'>('delay');
@@ -124,10 +126,11 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
 
   const loadRemoteData = useCallback(async () => {
     try {
-      const [uRes, aRes, iRes] = await Promise.all([
+      const [uRes, aRes, iRes, rRes] = await Promise.all([
         fetch('/api/upnp/status'),
         fetch('/api/package/android/info'),
         fetch('/api/package/ios/info'),
+        fetch('/api/package/roku/info'),
       ]);
       if (uRes.ok) {
         const u = (await uRes.json()) as UpnpStatus;
@@ -139,6 +142,9 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
       }
       if (iRes.ok) {
         setIosInfo((await iRes.json()) as PackageInfo);
+      }
+      if (rRes.ok) {
+        setRokuInfo((await rRes.json()) as PackageInfo);
       }
     } catch {
       // ignore transient poll error
@@ -400,6 +406,12 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
                   upnp?.previewMjpegUrl ||
                   `${window.location.origin}/api/remote/preview.mjpeg`,
               },
+              {
+                label: 'DeckCast Roku Live Video + AAC Audio (HLS)',
+                url: `${
+                  upnp?.lanUrls?.[0] || window.location.origin
+                }/api/remote/roku/stream.m3u8`,
+              },
             ].map((row) => (
               <div
                 key={row.label}
@@ -441,30 +453,64 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
         </div>
       </section>
 
-      {/* Mobile Native Apps Download Section */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-[#12151b] border border-white/10 rounded-xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-emerald-400 shrink-0" />
-              <div>
+      {/* Mobile & TV Native Apps Download Section */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="bg-[#12151b] border border-white/10 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-start gap-2.5">
+              <Tv className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h3 className="font-[var(--font-display)] text-base font-semibold text-white">
+                  DeckCast for Roku TV &amp; Sticks
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Roku OS 9.4+ · Auto SSDP Discovery · H.264 + AAC Audio
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Discovers DeckWrite computers automatically via SSDP and LAN scan so you can watch live capture card video with mandatory 48kHz stereo audio from your TV without sitting at the PC. Sideload the ZIP via Roku Developer Mode.
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <span className="text-[11px] font-mono text-slate-400 truncate tabular-nums">
+              {rokuInfo?.available
+                ? `${rokuInfo.filename} (${formatBytes(rokuInfo.sizeBytes)})`
+                : 'Build via npm run build:crossplatform'}
+            </span>
+            <a
+              href="/api/package/roku"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                rokuInfo?.available
+                  ? 'bg-red-600 hover:bg-red-500 text-white'
+                  : 'bg-[#181c24] text-slate-400 border border-white/10 pointer-events-none'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Roku
+            </a>
+          </div>
+        </div>
+
+        <div className="bg-[#12151b] border border-white/10 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-start gap-2.5">
+              <Smartphone className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
                 <h3 className="font-[var(--font-display)] text-base font-semibold text-white">
                   DeckWrite Remote for Android
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Android 4.4 KitKat (API 19) minimum – Latest Android (SDK 35)
+                  Android 4.4–16 · UPnP + AudioTrack + MJPEG
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 rounded px-2 py-0.5">
-              UPnP + A/V
-            </span>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Native Java Android app using MulticastLock UDP SSDP discovery + /24 subnet fallback, video/audio capture device scheduling, MJPEG preview, and AudioTrack live preview audio.
+            </p>
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Native Java Android app using MulticastLock UDP SSDP discovery + /24 subnet fallback, video/audio capture device scheduling, MJPEG preview, and AudioTrack live preview audio.
-          </p>
           <div className="flex items-center justify-between gap-3 pt-1">
-            <span className="text-[11px] font-mono text-slate-400 truncate">
+            <span className="text-[11px] font-mono text-slate-400 truncate tabular-nums">
               {androidInfo?.available
                 ? `${androidInfo.filename} (${formatBytes(androidInfo.sizeBytes)})`
                 : 'Build via GitHub Actions or npm run build:crossplatform'}
@@ -483,28 +529,25 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-[#12151b] border border-white/10 rounded-xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-sky-400 shrink-0" />
-              <div>
+        <div className="bg-[#12151b] border border-white/10 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-start gap-2.5">
+              <Smartphone className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
                 <h3 className="font-[var(--font-display)] text-base font-semibold text-white">
                   DeckWrite Remote for iOS
                 </h3>
                 <p className="text-xs text-slate-400">
-                  iOS 8.0 minimum – iOS 27 maximum (Objective-C &amp; UIKit)
+                  iOS 8.0–27 · Objective-C + UIKit + AudioQueue
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-mono text-sky-300 bg-sky-950/60 border border-sky-500/30 rounded px-2 py-0.5">
-              Xcode Project
-            </span>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Complete Xcode project written in Objective-C + UIKit for iOS 8 through iOS 27 with BSD UDP SSDP discovery, video &amp; audio device scheduler, MJPEG video viewer, and AudioQueue live preview audio.
+            </p>
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Complete Xcode project written in Objective-C + UIKit for iOS 8 through iOS 27 with BSD UDP SSDP discovery, video &amp; audio device scheduler, MJPEG video viewer, and AudioQueue live preview audio.
-          </p>
           <div className="flex items-center justify-between gap-3 pt-1">
-            <span className="text-[11px] font-mono text-slate-400 truncate">
+            <span className="text-[11px] font-mono text-slate-400 truncate tabular-nums">
               {iosInfo?.available
                 ? `${iosInfo.filename} (${formatBytes(iosInfo.sizeBytes)})`
                 : 'Build via npm run build:crossplatform'}
