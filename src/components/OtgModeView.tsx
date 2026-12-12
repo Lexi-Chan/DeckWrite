@@ -122,6 +122,41 @@ async function parseResponseJson<T>(
   }
 }
 
+function normalizeOtgApiOrigin(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return window.location.origin;
+  const parsed = new URL(trimmed, window.location.origin);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('DeckWrite server address must use http:// or https://.');
+  }
+  return parsed.origin;
+}
+
+function getInitialOtgApiOrigin(): string {
+  const params = new URLSearchParams(window.location.search);
+  const queryOrigin = params.get('api');
+  if (queryOrigin) {
+    try {
+      const normalized = normalizeOtgApiOrigin(queryOrigin);
+      window.localStorage.setItem('deckwrite.otg.apiOrigin', normalized);
+      return normalized;
+    } catch {
+      // Ignore an invalid query override and fall back to the saved origin.
+    }
+  }
+  try {
+    return normalizeOtgApiOrigin(
+      window.localStorage.getItem('deckwrite.otg.apiOrigin') || ''
+    );
+  } catch {
+    return window.location.origin;
+  }
+}
+
+function buildOtgApiUrl(path: string, origin: string): string {
+  return new URL(path, `${normalizeOtgApiOrigin(origin)}/`).toString();
+}
+
 export const OtgModeView: React.FC<OtgModeViewProps> = ({
   standalone,
   onExitStandalone,
@@ -132,7 +167,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
   defaultLinuxVideo,
   defaultLinuxAudio,
 }) => {
-  // OTG session token kept strictly in JS memory
+  // OTG session token stays in memory; API origin is a non-secret connection setting.
+  const [apiOrigin, setApiOrigin] = useState(getInitialOtgApiOrigin);
+  const [apiOriginInput, setApiOriginInput] = useState(getInitialOtgApiOrigin);
   const [otgToken, setOtgToken] = useState<string | null>(null);
   const [status, setStatus] = useState<OtgStatusResponse | null>(null);
   const [overview, setOverview] = useState<OtgOverviewResponse | null>(null);
@@ -194,9 +231,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       if (otgToken) {
         headers.set('Authorization', `Bearer ${otgToken}`);
       }
-      return fetch(url, { ...init, headers });
+      return fetch(buildOtgApiUrl(url, apiOrigin), { ...init, headers });
     },
-    [otgToken]
+    [apiOrigin, otgToken]
   );
 
   // Redeem ?pair= query parameter automatically once (and scrub URL immediately)
@@ -210,7 +247,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       setAuthBusy(true);
       setAuthError(null);
       try {
-        const res = await fetch('/api/otg/pair', {
+        const res = await fetch(buildOtgApiUrl('/api/otg/pair', apiOrigin), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: pairCode }),
@@ -229,7 +266,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         setAuthBusy(false);
       }
     })();
-  }, []);
+  }, [apiOrigin]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -343,7 +380,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         try {
           setStreamError(null);
           const res = await fetch(
-            `/api/otg/preview.mjpeg?fps=${targetFps}`,
+            buildOtgApiUrl(`/api/otg/preview.mjpeg?fps=${targetFps}`, apiOrigin),
             {
               headers: { Authorization: `Bearer ${otgToken}` },
               signal: ctrl.signal,
@@ -412,7 +449,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           );
           // Single-frame JPEG fallback while cellular connection settles
           try {
-            const snap = await fetch(`/api/otg/preview.jpg?t=${Date.now()}`, {
+            const snap = await fetch(buildOtgApiUrl(`/api/otg/preview.jpg?t=${Date.now()}`, apiOrigin), {
               headers: { Authorization: `Bearer ${otgToken}` },
               signal: ctrl.signal,
               cache: 'no-store',
@@ -482,7 +519,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
     let carry = -1;
     try {
-      const resp = await fetch(`/api/otg/preview.pcm?t=${Date.now()}`, {
+      const resp = await fetch(buildOtgApiUrl(`/api/otg/preview.pcm?t=${Date.now()}`, apiOrigin), {
         headers: { Authorization: `Bearer ${otgToken}` },
         signal: ctrl.signal,
         cache: 'no-store',
@@ -565,6 +602,20 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     }
   };
 
+  const handleSaveApiOrigin = () => {
+    try {
+      const normalized = normalizeOtgApiOrigin(apiOriginInput);
+      window.localStorage.setItem('deckwrite.otg.apiOrigin', normalized);
+      setApiOrigin(normalized);
+      setApiOriginInput(normalized);
+      setStatus(null);
+      setAuthError(null);
+      setAuthNotice(`DeckWrite server set to ${normalized}. Checking connection...`);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid DeckWrite server address.');
+    }
+  };
+
   const handleClaimOrLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -579,7 +630,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     setAuthBusy(true);
     try {
       const endpoint = isUnclaimed ? '/api/otg/claim' : '/api/otg/login';
-      const res = await fetch(endpoint, {
+      const res = await fetch(buildOtgApiUrl(endpoint, apiOrigin), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: passcodeInput }),
@@ -1326,6 +1377,33 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                     : 'Enter your OTG passcode to watch live video/audio, control discs, and queue scheduled recordings from anywhere.'}
                 </p>
               </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#0b0d10] p-3 space-y-2">
+              <label htmlFor="otg-api-origin" className="block text-xs font-medium text-slate-300">
+                DeckWrite server address
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="otg-api-origin"
+                  type="url"
+                  value={apiOriginInput}
+                  onChange={(e) => setApiOriginInput(e.target.value)}
+                  placeholder="https://your-deckwrite-server.example"
+                  className="min-w-0 flex-1 min-h-[42px] bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-white/40"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveApiOrigin}
+                  className="min-h-[42px] px-3 text-xs font-semibold bg-[#252c38] hover:bg-[#30394a] text-white rounded-lg"
+                >
+                  Use server
+                </button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                Set this to the HTTPS address that serves your DeckWrite backend, not the Google Sites page. You can also pass it as ?api=https://server.example.
+              </p>
+              <p className="text-[11px] font-mono text-slate-500 break-all">API: {apiOrigin}</p>
             </div>
 
             <form onSubmit={handleClaimOrLogin} className="space-y-4">
