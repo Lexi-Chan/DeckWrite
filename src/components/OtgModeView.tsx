@@ -776,7 +776,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       }
       const data = parsed.data;
       const baseOrigin =
-        status?.activeUrl || status?.tunnelUrl || status?.customPublicUrl || window.location.origin;
+        status?.activeUrl || status?.tunnelUrl || status?.customPublicUrl || apiOrigin;
       const pairUrl = `${baseOrigin.replace(/\/+$/, '')}/otg?pair=${encodeURIComponent(data.code!)}`;
       const qrDataUrl = await QRCode.toDataURL(pairUrl, {
         width: 220,
@@ -1038,9 +1038,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       status?.activeUrl ||
       status?.tunnelUrl ||
       status?.customPublicUrl ||
-      window.location.origin;
+      apiOrigin;
     return `${base.replace(/\/+$/, '')}/otg`;
-  }, [status?.activeUrl, status?.customPublicUrl, status?.tunnelUrl]);
+  }, [apiOrigin, status?.activeUrl, status?.customPublicUrl, status?.tunnelUrl]);
 
   const showHostBridgeCards = !standalone || showHostSetupOnStandalone;
 
@@ -1203,7 +1203,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
                   {!standalone && (
                     <a
-                      href="/otg"
+                      href={activeOtgUrl}
                       className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#181c24] hover:bg-[#222834] text-slate-200 border border-white/10 rounded-lg transition-colors whitespace-nowrap"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
