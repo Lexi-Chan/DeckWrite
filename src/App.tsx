@@ -13,6 +13,7 @@ import { CommandOutputView } from './components/CommandOutputView';
 import { DeckWriteOsView } from './components/DeckWriteOsView';
 import { HardwareCheckView } from './components/HardwareCheckView';
 import { HistoryView } from './components/HistoryView';
+import { OtgModeView } from './components/OtgModeView';
 import { PipelineStrip } from './components/PipelineStrip';
 import { UpnpRemoteView } from './components/UpnpRemoteView';
 import { formatVideoKbps, planDiscBitrates } from './lib/bitratePlanner';
@@ -29,7 +30,7 @@ import type {
   TvStandard,
 } from './types/recorder';
 
-type ActiveTab = 'deck' | 'logs' | 'hardware' | 'os' | 'remote' | 'history';
+type ActiveTab = 'deck' | 'otg' | 'logs' | 'hardware' | 'os' | 'remote' | 'history';
 
 const INITIAL_BITRATE_PLAN = planDiscBitrates(7200, 'adaptive-235');
 
@@ -103,6 +104,9 @@ function pickSupportedRecorderMime(): string {
 }
 
 export function App() {
+  const [isOtgStandalone, setIsOtgStandalone] = useState<boolean>(() =>
+    /^\/otg\/?$/i.test(window.location.pathname)
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>('deck');
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(
     null
@@ -834,6 +838,25 @@ export function App() {
       ? 'hdiutil burn'
       : 'growisofs -dvd-compat';
 
+  if (isOtgStandalone) {
+    return (
+      <OtgModeView
+        standalone={true}
+        onExitStandalone={() => {
+          window.history.pushState({}, '', '/');
+          setIsOtgStandalone(false);
+          setActiveTab('deck');
+        }}
+        defaultDrive={drive}
+        defaultTvStandard={tvStandard}
+        defaultQualityMode={qualityMode}
+        defaultCaptureEngine={captureEngine}
+        defaultLinuxVideo={selectedLinuxVideo}
+        defaultLinuxAudio={selectedLinuxAudio}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0b0d10] text-[#e6e9ef] flex flex-col">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
@@ -861,6 +884,17 @@ export function App() {
               }`}
             >
               Live Deck
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('otg')}
+              className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 border-b-2 ${
+                activeTab === 'otg'
+                  ? 'text-white border-red-500'
+                  : 'text-slate-400 border-transparent hover:text-white'
+              }`}
+            >
+              OTG Mode
             </button>
             <button
               type="button"
@@ -1649,6 +1683,18 @@ export function App() {
               </section>
             </aside>
           </div>
+        )}
+
+        {activeTab === 'otg' && (
+          <OtgModeView
+            standalone={false}
+            defaultDrive={drive}
+            defaultTvStandard={tvStandard}
+            defaultQualityMode={qualityMode}
+            defaultCaptureEngine={captureEngine}
+            defaultLinuxVideo={selectedLinuxVideo}
+            defaultLinuxAudio={selectedLinuxAudio}
+          />
         )}
 
         {activeTab === 'logs' && (

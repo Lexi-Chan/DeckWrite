@@ -16,6 +16,7 @@ import {
   validateVideoDevice,
 } from './server/dvdPipeline';
 import { REMOTE_LEGACY_HTML } from './server/remoteLegacyHtml';
+import { OtgService } from './server/otgService';
 import {
   UpnpService,
   buildSoapFault,
@@ -39,14 +40,16 @@ async function startServer() {
   const server = http.createServer(app);
   const engine = new DvdRecorderEngine();
   const upnp = new UpnpService(PORT, () => engine.getRemoteViewerCount());
+  const otg = new OtgService(PORT);
 
-  // Allow cross-origin UPnP / legacy mobile browser requests on LAN
+  // Allow cross-origin UPnP / legacy mobile browser requests on LAN (excluding authenticated /api/otg/* routes)
   app.use((req, res, next) => {
     if (
-      req.path.startsWith('/upnp/') ||
-      req.path.startsWith('/api/') ||
-      req.path.startsWith('/assets/') ||
-      req.path === '/remote'
+      !req.path.startsWith('/api/otg/') &&
+      (req.path.startsWith('/upnp/') ||
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/assets/') ||
+        req.path === '/remote')
     ) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
@@ -1101,6 +1104,396 @@ async function startServer() {
     });
   });
 
+  // --- On-The-Go (OTG) Anywhere Access, Tunnel & Remote Control Endpoints ---
+  const deriveRequestOrigin = (req: express.Request): string | undefined => {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+      .split(',')[0]
+      .trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    if (!host) return undefined;
+    return `${proto === 'https' ? 'https' : 'http'}://${host}`;
+  };
+
+  const requireOtgBearer: express.RequestHandler = (req, res, next) => {
+    const payload = otg.verifyBearerRequest(req);
+    if (!payload) {
+      res.status(401).json({ error: 'OTG authentication required.' });
+      return;
+    }
+    otg.markViewerActive(payload.jti);
+    next();
+  };
+
+  const requireOtgHostOrBearer: express.RequestHandler = (req, res, next) => {
+    const payload = otg.verifyBearerRequest(req);
+    if (payload) {
+      otg.markViewerActive(payload.jti);
+      next();
+      return;
+    }
+    if (otg.isTrustedLocalRequest(req)) {
+      next();
+      return;
+    }
+    res.status(401).json({
+      error: 'Unlock OTG Mode with your passcode or manage from the local DeckWrite host.',
+    });
+  };
+
+  app.get('/api/otg/status', async (req, res) => {
+    try {
+      const payload = otg.verifyBearerRequest(req);
+      if (payload) {
+        otg.markViewerActive(payload.jti);
+      }
+      const includeSensitive = Boolean(payload || otg.isTrustedLocalRequest(req));
+      const status = await otg.getPublicStatus(
+        includeSensitive,
+        deriveRequestOrigin(req)
+      );
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.json({
+        ...status,
+        authenticated: Boolean(payload),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to query OTG status.',
+      });
+    }
+  });
+
+  app.post('/api/otg/claim', (req, res) => {
+    try {
+      const passcode = String(req.body?.passcode || '');
+      const session = otg.claimInitialPasscode(req, passcode);
+      res.json(session);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to set initial OTG passcode.',
+      });
+    }
+  });
+
+  app.post('/api/otg/login', (req, res) => {
+    try {
+      const passcode = String(req.body?.passcode || '');
+      const session = otg.loginWithPasscode(req, passcode);
+      res.json(session);
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Invalid OTG passcode.',
+      });
+    }
+  });
+
+  app.post('/api/otg/pair', (req, res) => {
+    try {
+      const code = String(req.body?.code || '');
+      const session = otg.redeemPairingGrant(req, code);
+      res.json(session);
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Invalid or expired pairing code.',
+      });
+    }
+  });
+
+  app.post('/api/otg/logout', (req, res) => {
+    otg.logoutSession(otg.verifyBearerRequest(req));
+    res.json({ success: true });
+  });
+
+  app.post('/api/otg/passcode', requireOtgHostOrBearer, (req, res) => {
+    try {
+      const passcode = String(req.body?.passcode || '');
+      otg.updatePasscode(passcode);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to update OTG passcode.',
+      });
+    }
+  });
+
+  app.post('/api/otg/config', requireOtgHostOrBearer, async (req, res) => {
+    try {
+      otg.setCustomPublicUrl(String(req.body?.customPublicUrl || ''));
+      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid OTG URL configuration.',
+      });
+    }
+  });
+
+  app.post('/api/otg/pairing-code', requireOtgHostOrBearer, (_req, res) => {
+    const grant = otg.createPairingGrant();
+    res.json(grant);
+  });
+
+  app.post('/api/otg/revoke-all', requireOtgHostOrBearer, (_req, res) => {
+    otg.revokeAllSessions();
+    res.json({ success: true });
+  });
+
+  app.post('/api/otg/tunnel/start', requireOtgHostOrBearer, async (req, res) => {
+    try {
+      const { tunnelUrl } = await otg.startTunnel();
+      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      res.json({ ...status, tunnelUrl });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start encrypted OTG tunnel.',
+      });
+    }
+  });
+
+  app.post('/api/otg/tunnel/stop', requireOtgHostOrBearer, async (req, res) => {
+    otg.stopTunnel();
+    const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+    res.json(status);
+  });
+
+  app.get('/api/otg/overview', requireOtgBearer, async (req, res) => {
+    try {
+      const caps = await getCachedCapabilities(false);
+      const otgStatus = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.json({
+        otg: otgStatus,
+        jobState: engine.getState(),
+        schedules: engine.getScheduledRecordings(),
+        history: engine.getHistory().slice(0, 12),
+        capabilities: {
+          hostOs: caps.hostOs,
+          hostname: caps.hostname,
+          allCoreInstalled: caps.allCoreInstalled,
+          opticalDrives: caps.opticalDrives,
+          linuxVideoDevices: caps.linuxVideoDevices,
+          linuxAudioDevices: caps.linuxAudioDevices,
+        },
+        browserDevices: engine.getBrowserDevices(),
+        previewState: engine.getHardwarePreviewStatus(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load OTG overview.',
+      });
+    }
+  });
+
+  app.get('/api/otg/preview.jpg', requireOtgBearer, (_req, res) => {
+    void engine.ensureRemoteHardwarePreview();
+    const jpeg = engine.getLatestPreviewJpeg();
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Content-Length', String(jpeg.length));
+    res.send(jpeg);
+  });
+
+  app.get('/api/otg/preview.mjpeg', requireOtgBearer, (req, res) => {
+    req.socket?.setNoDelay(true);
+    void engine.ensureRemoteHardwarePreview();
+    const reqFps = Number(req.query.fps) || 12;
+    const clampedFps = Math.max(1, Math.min(30, reqFps));
+    const minIntervalMs = Math.floor(1000 / clampedFps);
+
+    const boundary = 'deckwriteotgframe';
+    res.writeHead(200, {
+      'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+
+    let lastSentAt = 0;
+    const writeFrame = (jpeg: Buffer, force = false) => {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.writableLength > 256 * 1024) return;
+      const now = Date.now();
+      if (!force && now - lastSentAt < minIntervalMs) return;
+      lastSentAt = now;
+      res.write(
+        `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
+      );
+      res.write(jpeg);
+      res.write('\r\n');
+    };
+
+    writeFrame(engine.getLatestPreviewJpeg(), true);
+    const remove = engine.addMjpegListener((jpeg) => writeFrame(jpeg, false));
+    const keepalive = setInterval(() => {
+      if (Date.now() - lastSentAt >= 2800) {
+        writeFrame(engine.getLatestPreviewJpeg(), true);
+      }
+    }, 3000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      remove();
+    });
+  });
+
+  app.get('/api/otg/preview.pcm', requireOtgBearer, (req, res) => {
+    req.socket?.setNoDelay(true);
+    void engine.ensureRemoteHardwarePreview();
+    res.writeHead(200, {
+      'Content-Type': 'audio/L16; rate=22050; channels=1',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+    res.flushHeaders?.();
+
+    const remove = engine.addRemoteAudioPcmListener((pcm) => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(pcm);
+      }
+    });
+
+    req.on('close', () => {
+      remove();
+    });
+  });
+
+  app.get('/api/otg/preview.mp3', requireOtgBearer, (req, res) => {
+    req.socket?.setNoDelay(true);
+    void engine.ensureRemoteHardwarePreview();
+    res.writeHead(200, {
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+    res.flushHeaders?.();
+
+    const remove = engine.addRemoteAudioMp3Listener((mp3) => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(mp3);
+      }
+    });
+
+    req.on('close', () => {
+      remove();
+    });
+  });
+
+  app.post('/api/otg/preview/start', requireOtgBearer, async (req, res) => {
+    try {
+      const videoDevice = validateVideoDevice(
+        String(req.body?.videoDevice || '')
+      );
+      const audioDevice = req.body?.audioDevice
+        ? validateAudioDeviceId(String(req.body.audioDevice))
+        : undefined;
+      const rawBackend = req.body?.audioBackend;
+      const audioBackend =
+        rawBackend === 'alsa' ||
+        rawBackend === 'avfoundation' ||
+        rawBackend === 'dshow'
+          ? rawBackend
+          : 'pulse';
+      await engine.startStandbyV4l2Preview(
+        videoDevice,
+        audioDevice,
+        audioBackend,
+        true
+      );
+      res.json({ success: true, previewState: engine.getHardwarePreviewStatus() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to switch OTG capture preview.',
+      });
+    }
+  });
+
+  app.post('/api/otg/job/start', requireOtgBearer, async (req, res) => {
+    try {
+      const body = req.body as Partial<StartJobPayload>;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Missing recording payload.' });
+        return;
+      }
+      const state = await engine.startJob(normalizeStartPayload(body));
+      res.json(state);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start OTG recording.',
+      });
+    }
+  });
+
+  app.post('/api/otg/job/stop', requireOtgBearer, (_req, res) => {
+    engine.stopRecordingEarly();
+    res.json({ success: true, state: engine.getState() });
+  });
+
+  app.post('/api/otg/job/abort', requireOtgBearer, (_req, res) => {
+    engine.abortJob();
+    res.json({ success: true, state: engine.getState() });
+  });
+
+  app.post('/api/otg/disc/format', requireOtgBearer, async (req, res) => {
+    try {
+      const drive = validateOpticalDevice(
+        String(req.body?.drive || defaultOpticalDrive())
+      );
+      const formatMode: FormatMode =
+        req.body?.formatMode === 'full' ? 'full' : 'quick';
+      const result = await engine.formatDiscOnly(drive, formatMode);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'OTG disc format failed.',
+      });
+    }
+  });
+
+  app.post('/api/otg/disc/eject', requireOtgBearer, async (req, res) => {
+    try {
+      const drive = validateOpticalDevice(
+        String(req.body?.drive || defaultOpticalDrive())
+      );
+      await engine.ejectDisc(drive);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'OTG disc eject failed.',
+      });
+    }
+  });
+
+  app.post('/api/otg/schedule', requireOtgBearer, (req, res) => {
+    try {
+      const body = req.body as {
+        scheduledAt?: string;
+        delayMinutes?: number;
+        payload?: Partial<StartJobPayload>;
+      };
+      const payload = normalizeStartPayload(
+        body?.payload || (req.body as Partial<StartJobPayload>)
+      );
+      const created = engine.scheduleRecording({
+        scheduledAt:
+          typeof body?.scheduledAt === 'string' ? body.scheduledAt : undefined,
+        delayMinutes:
+          typeof body?.delayMinutes === 'number' ? body.delayMinutes : undefined,
+        payload,
+      });
+      res.json(created);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to schedule OTG recording.',
+      });
+    }
+  });
+
+  app.post('/api/otg/schedule/:id/cancel', requireOtgBearer, (req, res) => {
+    const ok = engine.cancelScheduledRecording(String(req.params.id || ''));
+    res.json({ success: ok, schedules: engine.getScheduledRecordings() });
+  });
+
   // Vite dev middleware or static production serving
   const candidateDistDirs = [
     path.resolve(currentDir, 'dist'),
@@ -1209,6 +1602,7 @@ export class ErrorOverlay {}
   });
 
   const shutdown = () => {
+    otg.stopTunnel();
     engine.stopRokuHls();
     upnp.stop();
   };

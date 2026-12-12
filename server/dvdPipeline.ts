@@ -2147,6 +2147,11 @@ export class DvdRecorderEngine extends EventEmitter {
     void this.ensureRokuHlsActive();
   }
 
+  public async ensureRemoteHardwarePreview(): Promise<void> {
+    this.notifyRemoteSnapshotPoll();
+    await this.ensureAutoHardwarePreviewForRemote();
+  }
+
   private async ensureAutoHardwarePreviewForRemote(): Promise<void> {
     if (
       this.rokuAutoPreviewStarting ||
