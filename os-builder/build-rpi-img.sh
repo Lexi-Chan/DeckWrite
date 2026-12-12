@@ -44,6 +44,8 @@ fi
 apt-get update
 apt-get install -y debootstrap qemu-user-static parted dosfstools e2fsprogs
 
+DW_VERSION="${DECKWRITE_VERSION:-$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo 1.1.0)}"
+
 if [ "$RPI_MODEL" = "pi1" ]; then
   DEB_ARCH="armel"
   DISTRO="bookworm"
@@ -51,7 +53,7 @@ if [ "$RPI_MODEL" = "pi1" ]; then
   BROWSER_PKG="firefox-esr"
   QEMU_BIN="/usr/bin/qemu-arm-static"
   ARM_64BIT="0"
-  IMG_PATH="$SCRIPT_DIR/deckwrite-os-1.1.0-rpi1-armel.img"
+  IMG_PATH="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-rpi1-armel.img"
 elif [ "$RPI_MODEL" = "pi2-3" ]; then
   DEB_ARCH="armhf"
   DISTRO="trixie"
@@ -59,7 +61,7 @@ elif [ "$RPI_MODEL" = "pi2-3" ]; then
   BROWSER_PKG="chromium"
   QEMU_BIN="/usr/bin/qemu-arm-static"
   ARM_64BIT="0"
-  IMG_PATH="$SCRIPT_DIR/deckwrite-os-1.1.0-rpi2-3-armhf.img"
+  IMG_PATH="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-rpi2-3-armhf.img"
 else
   DEB_ARCH="arm64"
   DISTRO="trixie"
@@ -67,7 +69,7 @@ else
   BROWSER_PKG="chromium"
   QEMU_BIN="/usr/bin/qemu-aarch64-static"
   ARM_64BIT="1"
-  IMG_PATH="$SCRIPT_DIR/deckwrite-os-1.1.0-rpi3-4-5-arm64.img"
+  IMG_PATH="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-rpi3-4-5-arm64.img"
 fi
 
 WORK_DIR="$SCRIPT_DIR/work-rpi-$RPI_MODEL"

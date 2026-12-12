@@ -381,6 +381,11 @@ if (debianDebs.length === 0) {
 
 const rfcDate = new Date().toUTCString().replace('GMT', '+0000');
 const releaseFilesToSign = [];
+const repoVersion =
+  (process.env.DECKWRITE_VERSION || '').trim() ||
+  debianDebs[0]?.fields.get('Version') ||
+  iosDebs[0]?.fields.get('Version') ||
+  '1.1.0';
 
 // 3. Build Cydia / Zebra / Sileo APT Repository at root of outDir (/)
 console.log(`Building Cydia / Zebra / Sileo repository in ${opts.outDir}...`);
@@ -413,7 +418,7 @@ const iosReleaseText = formatReleaseFile(
     ['Origin', 'DeckWrite'],
     ['Label', 'DeckWrite'],
     ['Suite', 'stable'],
-    ['Version', '1.1.0'],
+    ['Version', repoVersion],
     ['Codename', 'deckwrite'],
     ['Date', rfcDate],
     ['Architectures', 'iphoneos-arm iphoneos-arm64'],
@@ -469,7 +474,7 @@ const debianDistReleaseText = formatReleaseFile(
     ['Label', 'DeckWrite APT Repository'],
     ['Suite', 'stable'],
     ['Codename', 'stable'],
-    ['Version', '1.1.0'],
+    ['Version', repoVersion],
     ['Date', rfcDate],
     ['Architectures', debianArches.join(' ')],
     ['Components', 'main'],
@@ -495,7 +500,7 @@ const debianFlatReleaseText = formatReleaseFile(
     ['Label', 'DeckWrite APT Repository'],
     ['Suite', 'stable'],
     ['Codename', 'stable'],
-    ['Version', '1.1.0'],
+    ['Version', repoVersion],
     ['Date', rfcDate],
     ['Architectures', debianArches.join(' ')],
     ['Components', 'main'],
@@ -540,7 +545,7 @@ const dataDir = path.join(opts.outDir, '_data');
 fs.mkdirSync(dataDir, { recursive: true });
 const repoSummary = {
   generatedAt: new Date().toISOString(),
-  version: '1.1.0',
+  version: repoVersion,
   baseUrl: opts.baseUrl || null,
   gpgSigned,
   iosPackages: iosDebs.map((d) => ({

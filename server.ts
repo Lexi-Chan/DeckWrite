@@ -386,14 +386,46 @@ async function startServer() {
   });
 
   // Distributable package & OS kit download endpoints
-  const resolveDistArtifact = (fileName: string): string => {
-    const p1 = path.resolve(currentDir, 'dist-deb', fileName);
-    if (fs.existsSync(p1)) return p1;
-    return path.resolve(process.cwd(), 'dist-deb', fileName);
+  const resolveDistArtifact = (
+    fallbackName: string,
+    pattern?: RegExp
+  ): { fileName: string; filePath: string } => {
+    const candidateDirs = [
+      path.resolve(currentDir, 'dist-deb'),
+      path.resolve(process.cwd(), 'dist-deb'),
+    ];
+    for (const dir of candidateDirs) {
+      if (pattern && fs.existsSync(dir)) {
+        try {
+          const matches = fs
+            .readdirSync(dir)
+            .filter((f) => pattern.test(f))
+            .map((f) => ({
+              f,
+              full: path.join(dir, f),
+              mtime: fs.statSync(path.join(dir, f)).mtimeMs,
+            }))
+            .sort((a, b) => b.mtime - a.mtime);
+          if (matches.length > 0) {
+            return { fileName: matches[0].f, filePath: matches[0].full };
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const pExact = path.join(dir, fallbackName);
+      if (fs.existsSync(pExact)) {
+        return { fileName: fallbackName, filePath: pExact };
+      }
+    }
+    return {
+      fileName: fallbackName,
+      filePath: path.resolve(process.cwd(), 'dist-deb', fallbackName),
+    };
   };
 
-  const inspectFileInfo = (fileName: string) => {
-    const filePath = resolveDistArtifact(fileName);
+  const inspectFileInfo = (fallbackName: string, pattern?: RegExp) => {
+    const { fileName, filePath } = resolveDistArtifact(fallbackName, pattern);
     if (!fs.existsSync(filePath)) {
       return {
         available: false,
@@ -415,14 +447,19 @@ async function startServer() {
   };
 
   const debFileName = 'deckwrite_1.1.0_all.deb';
+  const debPattern = /^deckwrite_.*_all\.deb$/;
   const kitFileName = 'deckwrite-os-kit-1.1.0.tar.gz';
+  const kitPattern = /^deckwrite-os-kit-.*\.tar\.gz$/;
   const winFileName = 'deckwrite-1.1.0-windows-x64.zip';
+  const winPattern = /^deckwrite-.*-windows-x64\.zip$/;
   const macDmgFileName = 'deckwrite-1.1.0-macos-universal.dmg';
+  const macDmgPattern = /^deckwrite-.*-macos-universal\.dmg$/;
   const macTarFileName = 'deckwrite-1.1.0-macos-universal.tar.gz';
+  const macTarPattern = /^deckwrite-.*-macos-universal\.tar\.gz$/;
 
   app.get('/api/package/deb/info', (_req, res) => {
     try {
-      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(debFileName);
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(debFileName, debPattern);
       res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
@@ -432,7 +469,7 @@ async function startServer() {
   });
 
   app.get('/api/package/deb', (_req, res) => {
-    const debFilePath = resolveDistArtifact(debFileName);
+    const { fileName, filePath: debFilePath } = resolveDistArtifact(debFileName, debPattern);
     if (!fs.existsSync(debFilePath)) {
       res.status(404).json({ error: '.deb package has not been built yet.' });
       return;
@@ -440,14 +477,14 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/vnd.debian.binary-package');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${debFileName}"`
+      `attachment; filename="${fileName}"`
     );
     res.sendFile(debFilePath);
   });
 
   app.get('/api/package/windows/info', (_req, res) => {
     try {
-      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(winFileName);
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(winFileName, winPattern);
       res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
@@ -457,7 +494,7 @@ async function startServer() {
   });
 
   app.get('/api/package/windows', (_req, res) => {
-    const winFilePath = resolveDistArtifact(winFileName);
+    const { fileName, filePath: winFilePath } = resolveDistArtifact(winFileName, winPattern);
     if (!fs.existsSync(winFilePath)) {
       res.status(404).json({ error: 'Windows package has not been built yet.' });
       return;
@@ -465,15 +502,15 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${winFileName}"`
+      `attachment; filename="${fileName}"`
     );
     res.sendFile(winFilePath);
   });
 
   app.get('/api/package/macos/info', (_req, res) => {
     try {
-      const dmg = inspectFileInfo(macDmgFileName);
-      const chosen = dmg.available ? dmg : inspectFileInfo(macTarFileName);
+      const dmg = inspectFileInfo(macDmgFileName, macDmgPattern);
+      const chosen = dmg.available ? dmg : inspectFileInfo(macTarFileName, macTarPattern);
       res.json({
         available: chosen.available,
         filename: chosen.filename,
@@ -488,37 +525,40 @@ async function startServer() {
   });
 
   app.get('/api/package/macos', (_req, res) => {
-    const dmgPath = resolveDistArtifact(macDmgFileName);
-    const tarPath = resolveDistArtifact(macTarFileName);
-    if (fs.existsSync(dmgPath)) {
+    const dmgResolved = resolveDistArtifact(macDmgFileName, macDmgPattern);
+    const tarResolved = resolveDistArtifact(macTarFileName, macTarPattern);
+    if (fs.existsSync(dmgResolved.filePath)) {
       res.setHeader('Content-Type', 'application/x-apple-diskimage');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${macDmgFileName}"`
+        `attachment; filename="${dmgResolved.fileName}"`
       );
-      res.sendFile(dmgPath);
+      res.sendFile(dmgResolved.filePath);
       return;
     }
-    if (fs.existsSync(tarPath)) {
+    if (fs.existsSync(tarResolved.filePath)) {
       res.setHeader('Content-Type', 'application/gzip');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${macTarFileName}"`
+        `attachment; filename="${tarResolved.fileName}"`
       );
-      res.sendFile(tarPath);
+      res.sendFile(tarResolved.filePath);
       return;
     }
     res.status(404).json({ error: 'macOS package has not been built yet.' });
   });
 
   const androidApkName = 'deckwrite-remote-1.1.0-android.apk';
+  const androidApkPattern = /^deckwrite-remote-.*-android\.apk$/;
   const androidZipName = 'deckwrite-remote-1.1.0-android-source.zip';
+  const androidZipPattern = /^deckwrite-remote-.*-android-source\.zip$/;
   const iosZipName = 'deckwrite-remote-1.1.0-ios-source.zip';
+  const iosZipPattern = /^deckwrite-remote-.*-ios-source\.zip$/;
 
   app.get('/api/package/android/info', (_req, res) => {
     try {
-      const apk = inspectFileInfo(androidApkName);
-      const chosen = apk.available ? apk : inspectFileInfo(androidZipName);
+      const apk = inspectFileInfo(androidApkName, androidApkPattern);
+      const chosen = apk.available ? apk : inspectFileInfo(androidZipName, androidZipPattern);
       res.json({
         available: chosen.available,
         filename: chosen.filename,
@@ -533,18 +573,18 @@ async function startServer() {
   });
 
   app.get('/api/package/android', (_req, res) => {
-    const apkPath = resolveDistArtifact(androidApkName);
-    const zipPath = resolveDistArtifact(androidZipName);
-    if (fs.existsSync(apkPath)) {
+    const apkResolved = resolveDistArtifact(androidApkName, androidApkPattern);
+    const zipResolved = resolveDistArtifact(androidZipName, androidZipPattern);
+    if (fs.existsSync(apkResolved.filePath)) {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-      res.setHeader('Content-Disposition', `attachment; filename="${androidApkName}"`);
-      res.sendFile(apkPath);
+      res.setHeader('Content-Disposition', `attachment; filename="${apkResolved.fileName}"`);
+      res.sendFile(apkResolved.filePath);
       return;
     }
-    if (fs.existsSync(zipPath)) {
+    if (fs.existsSync(zipResolved.filePath)) {
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${androidZipName}"`);
-      res.sendFile(zipPath);
+      res.setHeader('Content-Disposition', `attachment; filename="${zipResolved.fileName}"`);
+      res.sendFile(zipResolved.filePath);
       return;
     }
     res.status(404).json({ error: 'Android remote package has not been built yet.' });
@@ -552,7 +592,7 @@ async function startServer() {
 
   app.get('/api/package/ios/info', (_req, res) => {
     try {
-      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(iosZipName);
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(iosZipName, iosZipPattern);
       res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
@@ -562,21 +602,22 @@ async function startServer() {
   });
 
   app.get('/api/package/ios', (_req, res) => {
-    const iosPath = resolveDistArtifact(iosZipName);
+    const { fileName, filePath: iosPath } = resolveDistArtifact(iosZipName, iosZipPattern);
     if (!fs.existsSync(iosPath)) {
       res.status(404).json({ error: 'iOS remote project has not been built yet.' });
       return;
     }
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${iosZipName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.sendFile(iosPath);
   });
 
   const rokuZipName = 'deckcast-1.1.0-roku.zip';
+  const rokuZipPattern = /^deckcast-.*-roku\.zip$/;
 
   app.get('/api/package/roku/info', (_req, res) => {
     try {
-      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(rokuZipName);
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(rokuZipName, rokuZipPattern);
       res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
@@ -586,13 +627,13 @@ async function startServer() {
   });
 
   app.get('/api/package/roku', (_req, res) => {
-    const rokuPath = resolveDistArtifact(rokuZipName);
+    const { fileName, filePath: rokuPath } = resolveDistArtifact(rokuZipName, rokuZipPattern);
     if (!fs.existsSync(rokuPath)) {
       res.status(404).json({ error: 'DeckCast Roku channel has not been built yet.' });
       return;
     }
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${rokuZipName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.sendFile(rokuPath);
   });
 
@@ -1017,7 +1058,7 @@ async function startServer() {
 
   app.get('/api/os/kit/info', (_req, res) => {
     try {
-      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(kitFileName);
+      const { available, filename, sizeBytes, sha256 } = inspectFileInfo(kitFileName, kitPattern);
       res.json({ available, filename, sizeBytes, sha256 });
     } catch (err) {
       res.status(500).json({
@@ -1027,7 +1068,7 @@ async function startServer() {
   });
 
   app.get('/api/os/kit', (_req, res) => {
-    const kitFilePath = resolveDistArtifact(kitFileName);
+    const { fileName, filePath: kitFilePath } = resolveDistArtifact(kitFileName, kitPattern);
     if (!fs.existsSync(kitFilePath)) {
       res.status(404).json({ error: 'OS builder kit has not been built yet.' });
       return;
@@ -1035,7 +1076,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/gzip');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${kitFileName}"`
+      `attachment; filename="${fileName}"`
     );
     res.sendFile(kitFilePath);
   });

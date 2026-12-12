@@ -8,7 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const pkgVersion = '1.1.0';
+const pkgVersion = (process.env.DECKWRITE_VERSION || '1.1.0').trim();
+const buildNumberRaw = (process.env.DECKWRITE_BUILD_NUMBER || '').trim();
 const distFrontend = path.join(rootDir, 'dist');
 const outDir = path.join(rootDir, 'dist-deb');
 
@@ -31,6 +32,14 @@ if ((doWindows || doMacos) && !fs.existsSync(path.join(distFrontend, 'index.html
 }
 
 fs.mkdirSync(outDir, { recursive: true });
+
+function cleanOutDirMatching(regex) {
+  for (const name of fs.readdirSync(outDir)) {
+    if (regex.test(name)) {
+      fs.rmSync(path.join(outDir, name), { force: true });
+    }
+  }
+}
 
 // Pure-Node CRC32 + PKZIP writer (works identically on Linux, macOS, Windows with zero external tools)
 const CRC_TABLE = (() => {
@@ -177,6 +186,7 @@ if (doWindows || doMacos) {
 
 // 2. Build Windows Package (.zip)
 if (doWindows) {
+  cleanOutDirMatching(/^deckwrite-.*-windows-x64\.zip$/);
   const winFolderName = 'deckwrite-windows';
   const winStage = path.join(tempBuildDir, winFolderName);
   const outWinZip = path.join(outDir, `deckwrite-${pkgVersion}-windows-x64.zip`);
@@ -439,6 +449,7 @@ You can drop portable binaries here if you do not install them system-wide:
 
 // 3. Build macOS Bundle (.tar.gz + optional .dmg on macOS)
 if (doMacos) {
+  cleanOutDirMatching(/^deckwrite-.*-macos-universal\.(tar\.gz|dmg)$/);
   const macFolderName = `deckwrite-${pkgVersion}-macos-universal`;
   const macStage = path.join(tempBuildDir, macFolderName);
   const appRoot = path.join(macStage, 'DeckWrite.app', 'Contents');
@@ -664,6 +675,7 @@ CAPTURE OPTIONS ON macOS
 
 // 4. Package DeckWrite Remote Mobile Projects (Android 4.4–16 + iOS 8–27)
 if (doMobile) {
+  cleanOutDirMatching(/^deckwrite-remote-.*-(android\.apk|android-source\.zip|ios-source\.zip)$/);
   const androidDir = path.join(rootDir, 'mobile', 'android');
   if (fs.existsSync(androidDir)) {
     const outAndroidZip = path.join(
@@ -702,6 +714,7 @@ if (doMobile) {
 
 // 5. Package DeckCast Roku Channel (sideloadable ZIP with manifest at root)
 if (doRoku) {
+  cleanOutDirMatching(/^deckcast-.*(-roku\.zip|\.pkg)$/);
   const rokuDir = path.join(rootDir, 'mobile', 'roku');
   const manifestPath = path.join(rokuDir, 'manifest');
   const mainBrsPath = path.join(rokuDir, 'source', 'main.brs');
@@ -710,13 +723,32 @@ if (doRoku) {
       console.error('DeckCast Roku channel is missing manifest or source/main.brs.');
       process.exit(1);
     }
+
+    // Stage Roku files cleanly so we can bake major/minor/build_version into manifest without dirtying git
+    const rokuStage = path.join(tempBuildDir, 'roku-stage');
+    fs.cpSync(rokuDir, rokuStage, { recursive: true });
+    const verParts = pkgVersion.replace(/[^0-9.]/g, '').split('.').filter(Boolean);
+    const majVer = Number.parseInt(verParts[0] || '1', 10) || 1;
+    const minVer = Number.parseInt(verParts[1] || '1', 10) || 0;
+    const patchVer = Number.parseInt(verParts[2] || '0', 10);
+    const bldVer = buildNumberRaw
+      ? Number.parseInt(buildNumberRaw, 10) || patchVer || 0
+      : patchVer || 0;
+
+    let manifestTxt = fs.readFileSync(path.join(rokuStage, 'manifest'), 'utf8');
+    manifestTxt = manifestTxt
+      .replace(/^major_version=.*$/m, `major_version=${majVer}`)
+      .replace(/^minor_version=.*$/m, `minor_version=${minVer}`)
+      .replace(/^build_version=.*$/m, `build_version=${bldVer}`);
+    fs.writeFileSync(path.join(rokuStage, 'manifest'), manifestTxt, 'utf8');
+
     const outRokuZip = path.join(
       outDir,
       `deckcast-${pkgVersion}-roku.zip`
     );
     // Roku Application Installer requires manifest at the root of the ZIP archive
-    writeZipArchive(rokuDir, outRokuZip, '');
-    console.log(`Built ${outRokuZip} (${fs.statSync(outRokuZip).size} bytes)`);
+    writeZipArchive(rokuStage, outRokuZip, '');
+    console.log(`Built ${outRokuZip} (${fs.statSync(outRokuZip).size} bytes, manifest v${majVer}.${minVer}.${bldVer})`);
   }
 }
 

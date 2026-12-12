@@ -7,9 +7,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const pkgVersion = '1.1.0';
+const pkgVersion = (process.env.DECKWRITE_VERSION || '1.1.0').trim();
 const outDir = path.join(rootDir, 'dist-deb');
-const zipPath = path.join(outDir, `deckcast-${pkgVersion}-roku.zip`);
+const zipPath = fs.existsSync(path.join(outDir, `deckcast-${pkgVersion}-roku.zip`))
+  ? path.join(outDir, `deckcast-${pkgVersion}-roku.zip`)
+  : (() => {
+      const found = fs.existsSync(outDir)
+        ? fs.readdirSync(outDir).find((f) => /^deckcast-.*-roku\.zip$/.test(f))
+        : null;
+      return found ? path.join(outDir, found) : path.join(outDir, `deckcast-${pkgVersion}-roku.zip`);
+    })();
 const pkgPath = path.join(outDir, `deckcast-${pkgVersion}-roku.pkg`);
 
 const rawTarget = (process.env.ROKU_DEV_TARGET || '').trim();

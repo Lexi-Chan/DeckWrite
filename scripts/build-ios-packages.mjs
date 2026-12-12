@@ -8,13 +8,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const pkgVersion = '1.1.0';
+const pkgVersion = (process.env.DECKWRITE_VERSION || '1.1.0').trim();
+const buildNumber = (process.env.DECKWRITE_BUILD_NUMBER || '2').trim();
 const iosSrcDir = path.join(rootDir, 'mobile', 'ios', 'DeckWriteRemote');
 const iosProjDir = path.join(rootDir, 'mobile', 'ios');
 const outDir = path.join(rootDir, 'dist-deb');
 const stageDir = path.join(rootDir, '.ios-staging');
 
 fs.mkdirSync(outDir, { recursive: true });
+for (const oldFile of fs.readdirSync(outDir)) {
+  if (/^deckwrite-remote-.*-ios\.ipa$/.test(oldFile) || /^deckwrite-remote_.*_iphoneos-arm(64)?\.deb$/.test(oldFile)) {
+    fs.rmSync(path.join(outDir, oldFile), { force: true });
+  }
+}
 fs.rmSync(stageDir, { recursive: true, force: true });
 fs.mkdirSync(stageDir, { recursive: true });
 
@@ -212,6 +218,14 @@ function buildResolvedInfoPlist() {
     .replace(/\$\(EXECUTABLE_NAME\)/g, 'DeckWriteRemote')
     .replace(/\$\(PRODUCT_BUNDLE_IDENTIFIER\)/g, 'io.deckwrite.remote')
     .replace(/\$\(PRODUCT_NAME\)/g, 'DeckWriteRemote')
+    .replace(
+      /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/,
+      `$1${pkgVersion}$2`
+    )
+    .replace(
+      /(<key>CFBundleVersion<\/key>\s*<string>)[^<]+(<\/string>)/,
+      `$1${buildNumber}$2`
+    )
     .replace(
       '<key>LSRequiresIPhoneOS</key>',
       `<key>MinimumOSVersion</key>

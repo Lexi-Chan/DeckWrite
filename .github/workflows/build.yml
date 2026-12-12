@@ -17,11 +17,36 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: write
 
 jobs:
-  build:
-    name: Build Debian .deb & OS Kit
+  prepare-version:
+    name: Compute Unique Build Version
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+    steps:
+      - name: Compute per-run version number
+        id: ver
+        run: |
+          BUILD_NUM="${GITHUB_RUN_NUMBER}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.1.${BUILD_NUM}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "DeckWrite build version: ${VERSION} (build #${BUILD_NUM})"
+
+  build:
+    name: Build Debian .deb & OS Kit (${{ needs.prepare-version.outputs.version }})
+    needs: prepare-version
+    runs-on: ubuntu-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -59,8 +84,12 @@ jobs:
             dist-deb/deckwrite-os-kit-*.tar.gz
 
   build-windows:
-    name: Build Windows x64 Portable Package
+    name: Build Windows x64 (${{ needs.prepare-version.outputs.version }})
+    needs: prepare-version
     runs-on: windows-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -81,7 +110,7 @@ jobs:
 
       - name: Build Windows ZIP (with portable node.exe)
         shell: bash
-        run: npm run build && node scripts/build-crossplatform.mjs --windows --bundle-node
+        run: rm -rf dist-deb && npm run build && node scripts/build-crossplatform.mjs --windows --bundle-node
 
       - name: Upload Windows ZIP artifact
         uses: actions/upload-artifact@v7
@@ -90,9 +119,13 @@ jobs:
           path: dist-deb/deckwrite-*-windows-x64.zip
 
   build-macos:
-    name: Build macOS Universal App Bundle
+    name: Build macOS Universal (${{ needs.prepare-version.outputs.version }})
+    needs: prepare-version
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -111,7 +144,7 @@ jobs:
           fi
 
       - name: Build macOS .app tarball
-        run: npm run build && node scripts/build-crossplatform.mjs --macos
+        run: rm -rf dist-deb && npm run build && node scripts/build-crossplatform.mjs --macos
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
@@ -120,8 +153,12 @@ jobs:
           path: dist-deb/deckwrite-*-macos-universal.tar.gz
 
   build-mobile:
-    name: Build DeckWrite Remote (Android APK, iOS IPA & Jailbreak DEB)
+    name: Build Mobile Remote (${{ needs.prepare-version.outputs.version }})
+    needs: prepare-version
     runs-on: ubuntu-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -154,6 +191,7 @@ jobs:
 
       - name: Compile iOS 8–27 IPA & Jailbreak DEB packages
         run: |
+          rm -rf dist-deb
           sudo apt-get update && sudo apt-get install -y --no-install-recommends curl python3 dpkg libtinfo6 zlib1g
           node scripts/build-ios-packages.mjs
 
@@ -175,8 +213,12 @@ jobs:
             dist-deb/deckwrite-remote-*-ios-source.zip
 
   build-roku:
-    name: Build DeckCast Roku (.zip / .pkg)
+    name: Build DeckCast Roku (${{ needs.prepare-version.outputs.version }})
+    needs: prepare-version
     runs-on: ubuntu-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -218,8 +260,8 @@ jobs:
             dist-deb/deckcast-*.pkg
 
   publish-release:
-    name: Publish Cross-Platform GitHub Release
-    needs: [build, build-windows, build-macos, build-mobile, build-roku]
+    name: Publish Release v${{ needs.prepare-version.outputs.version }}
+    needs: [prepare-version, build, build-windows, build-macos, build-mobile, build-roku]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
@@ -260,20 +302,47 @@ jobs:
           name: deckcast-roku
           path: release-assets
 
-      - name: List release assets
+      - name: Clear older release assets before uploading new version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+        run: |
+          if gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Clearing existing assets on release '$TARGET_TAG'..."
+            ASSETS="$(gh release view "$TARGET_TAG" --repo "${{ github.repository }}" --json assets -q '.assets[].name' || true)"
+            for asset in $ASSETS; do
+              echo "Removing old release asset: $asset"
+              gh release delete-asset "$TARGET_TAG" "$asset" --repo "${{ github.repository }}" -y || true
+            done
+          fi
+
+      - name: Prune older workflow artifacts from previous runs
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts" \
+            -q ".artifacts[] | select(.workflow_run.id != ${{ github.run_id }}) | .id" | while read -r aid; do
+            if [ -n "$aid" ]; then
+              echo "Deleting old workflow artifact ID $aid"
+              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${aid}" >/dev/null 2>&1 || true
+            fi
+          done
+
+      - name: List new release assets
         run: ls -lh release-assets
 
       - name: Publish artifacts to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('DeckWrite v{0} (Latest)', needs.prepare-version.outputs.version) }}
           files: release-assets/*
           generate_release_notes: true
 
   build-pages:
-    name: Build Jekyll APT + Cydia/Zebra/Sileo Site
-    needs: [build, build-mobile, build-roku]
+    name: Build Jekyll APT + Cydia/Zebra/Sileo Site (${{ needs.prepare-version.outputs.version }})
+    needs: [prepare-version, build, build-mobile, build-roku]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
@@ -282,6 +351,9 @@ jobs:
     outputs:
       enabled: ${{ steps.pages_check.outputs.enabled }}
     runs-on: ubuntu-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -365,11 +437,14 @@ jobs:
 
   build-os-images:
     name: Build OS Image (${{ matrix.target }})
-    needs: build
+    needs: [prepare-version, build]
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.build_os_images == true) ||
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    env:
+      DECKWRITE_VERSION: ${{ needs.prepare-version.outputs.version }}
+      DECKWRITE_BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
     strategy:
       fail-fast: false
       matrix:
@@ -413,6 +488,8 @@ jobs:
         run: |
           docker run --rm --privileged \
             -e DEBIAN_FRONTEND=noninteractive \
+            -e "DECKWRITE_VERSION=${DECKWRITE_VERSION}" \
+            -e "DECKWRITE_BUILD_NUMBER=${DECKWRITE_BUILD_NUMBER}" \
             -v /dev:/dev \
             -v "$PWD/os-work:/build" \
             -w /build \
@@ -434,7 +511,7 @@ jobs:
 
   attach-os-images:
     name: Attach OS Images to Release
-    needs: [publish-release, build-os-images]
+    needs: [prepare-version, publish-release, build-os-images]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
@@ -462,5 +539,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'DeckWrite Latest Build' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('DeckWrite v{0} (Latest)', needs.prepare-version.outputs.version) }}
           files: release-images/*.xz

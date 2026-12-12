@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkgName = 'deckwrite';
-const pkgVersion = '1.1.0';
+const pkgVersion = (process.env.DECKWRITE_VERSION || '1.1.0').trim();
 const pkgArch = 'all';
 const debFilename = `${pkgName}_${pkgVersion}_${pkgArch}.deb`;
 
@@ -22,9 +22,14 @@ if (!fs.existsSync(path.join(distFrontend, 'index.html'))) {
   process.exit(1);
 }
 
-// Clean previous staging
+// Clean previous staging and older versioned Debian / OS Kit packages
 fs.rmSync(stagingRoot, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
+for (const oldFile of fs.readdirSync(outDir)) {
+  if (/^deckwrite_.*_all\.deb$/.test(oldFile) || /^deckwrite-os-kit-.*\.tar\.gz$/.test(oldFile)) {
+    fs.rmSync(path.join(outDir, oldFile), { force: true });
+  }
+}
 
 // Create Debian FHS directories
 const dirs = [
@@ -322,6 +327,7 @@ if (fs.existsSync(osBuilderSrc)) {
   fs.mkdirSync(kitFolder, { recursive: true });
   fs.cpSync(osBuilderSrc, kitFolder, { recursive: true });
   fs.copyFileSync(outDeb, path.join(kitFolder, debFilename));
+  fs.writeFileSync(path.join(kitFolder, 'VERSION'), `${pkgVersion}\n`, 'utf8');
 
   // Ensure all shell scripts inside the kit are executable
   for (const rel of [

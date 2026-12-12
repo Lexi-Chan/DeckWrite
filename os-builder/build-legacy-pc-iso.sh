@@ -42,19 +42,21 @@ if ! command -v lb >/dev/null 2>&1; then
   apt-get install -y live-build
 fi
 
+DW_VERSION="${DECKWRITE_VERSION:-$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo 1.1.0)}"
+
 if [ "$TARGET_ARCH" = "i386" ]; then
   # Debian 12 Bookworm is the last Debian release with a native 32-bit 686/686-pae kernel
   DISTRO="bookworm"
   LINUX_FLAVOUR="686-pae"
   BROWSER_PKG="firefox-esr"
   NODE_LIST="nodejs"
-  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.1.0-legacy-xp-i386.iso"
+  OUT_ISO="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-legacy-xp-i386.iso"
 else
   DISTRO="trixie"
   LINUX_FLAVOUR="amd64"
   BROWSER_PKG="chromium"
   NODE_LIST="nodejs"
-  OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.1.0-legacy-win7-amd64.iso"
+  OUT_ISO="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-legacy-win7-amd64.iso"
 fi
 
 WORK_DIR="$SCRIPT_DIR/work-legacy-pc-$TARGET_ARCH"

@@ -111,7 +111,8 @@ chmod 0755 config/hooks/live/0100-deckwrite-appliance.hook.chroot
 echo "Building ISO (this downloads Debian 13 base packages and takes several minutes)..."
 lb build
 
-OUT_ISO="$SCRIPT_DIR/deckwrite-os-1.1.0-amd64.iso"
+DW_VERSION="${DECKWRITE_VERSION:-$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo 1.1.0)}"
+OUT_ISO="$SCRIPT_DIR/deckwrite-os-${DW_VERSION}-amd64.iso"
 mv live-image-amd64.hybrid.iso "$OUT_ISO"
 echo ""
 echo "DeckWrite OS PC ISO ready: $OUT_ISO"
