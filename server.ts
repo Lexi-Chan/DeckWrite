@@ -42,18 +42,24 @@ async function startServer() {
   const upnp = new UpnpService(PORT, () => engine.getRemoteViewerCount());
   const otg = new OtgService(PORT);
 
-  // Allow cross-origin UPnP / legacy mobile browser requests on LAN (excluding authenticated /api/otg/* routes)
+  // OTG is designed to be opened from a separate phone/browser origin. Allow
+  // bearer-token requests and answer preflight before Express JSON parsing/routes.
   app.use((req, res, next) => {
-    if (
-      !req.path.startsWith('/api/otg/') &&
-      (req.path.startsWith('/upnp/') ||
-        req.path.startsWith('/api/') ||
-        req.path.startsWith('/assets/') ||
-        req.path === '/remote')
-    ) {
+    const isOtgApi = req.path.startsWith('/api/otg/');
+    const isOtherCorsPath =
+      req.path.startsWith('/upnp/') ||
+      req.path.startsWith('/api/') ||
+      req.path.startsWith('/assets/') ||
+      req.path === '/remote';
+
+    if (isOtgApi || isOtherCorsPath) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, SOAPAction');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, SOAPAction'
+      );
+      res.setHeader('Access-Control-Max-Age', '86400');
       if (req.method === 'OPTIONS') {
         res.status(204).end();
         return;
