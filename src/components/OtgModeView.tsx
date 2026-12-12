@@ -119,7 +119,7 @@ async function parseResponseJson<T>(
     return { ok: res.ok, status: res.status, data, text };
   } catch {
     const looksLikeHtml =
-      /<!doctype\\s+html|<html[\\s>]|Cannot\\s+(GET|POST|PUT|DELETE|OPTIONS)\\s/i.test(text);
+      /<!doctype\s+html|<html[\s>]|Cannot\s+(GET|POST|PUT|DELETE|OPTIONS)\s/i.test(text);
     return {
       ok: res.ok,
       status: res.status,
