@@ -118,7 +118,15 @@ async function parseResponseJson<T>(
     const data = JSON.parse(text) as T;
     return { ok: res.ok, status: res.status, data, text };
   } catch {
-    return { ok: res.ok, status: res.status, text };
+    const looksLikeHtml =
+      /<!doctype\\s+html|<html[\\s>]|Cannot\\s+(GET|POST|PUT|DELETE|OPTIONS)\\s/i.test(text);
+    return {
+      ok: res.ok,
+      status: res.status,
+      text: looksLikeHtml
+        ? `The configured address did not return the DeckWrite OTG API (HTTP ${res.status}). Set “DeckWrite server address” to the HTTPS URL of the computer running DeckWrite, not the Google Sites page.`
+        : text,
+    };
   }
 }
 
@@ -472,7 +480,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       cancelled = true;
       ctrl.abort();
     };
-  }, [bandwidthMode, otgToken, subTab, watchingVideo]);
+  }, [apiOrigin, bandwidthMode, otgToken, subTab, watchingVideo]);
 
   // Clean up preview ObjectURL on unmount
   useEffect(() => {
@@ -580,7 +588,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         );
       }
     }
-  }, [otgToken, stopAudioStream]);
+  }, [apiOrigin, otgToken, stopAudioStream]);
 
   useEffect(() => {
     if (!otgToken) {
