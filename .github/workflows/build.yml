@@ -120,6 +120,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-windows
+          retention-days: 14
           path: dist-deb/deckwrite-*-windows-x64.zip
 
   build-macos:
@@ -154,6 +155,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-macos
+          retention-days: 14
           path: dist-deb/deckwrite-*-macos-universal.tar.gz
 
   build-mobile:
@@ -208,6 +210,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-mobile-remote
+          retention-days: 14
           path: |
             dist-deb/deckwrite-remote-*-android.apk
             dist-deb/deckwrite-remote-*-ios.ipa
@@ -259,6 +262,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deckcast-roku
+          retention-days: 14
           path: |
             dist-deb/deckcast-*-roku.zip
             dist-deb/deckcast-*.pkg
@@ -498,6 +502,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deckwrite-os-${{ matrix.target }}
+          retention-days: 14
           path: os-work/${{ matrix.artifact }}.xz
 
   attach-os-images:
