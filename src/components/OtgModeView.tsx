@@ -110,6 +110,18 @@ function defaultDatetimeInput(): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+async function parseResponseJson<T>(
+  res: Response
+): Promise<{ ok: boolean; status: number; data?: T; text: string }> {
+  const text = await res.text();
+  try {
+    const data = JSON.parse(text) as T;
+    return { ok: res.ok, status: res.status, data, text };
+  } catch {
+    return { ok: res.ok, status: res.status, text };
+  }
+}
+
 export const OtgModeView: React.FC<OtgModeViewProps> = ({
   standalone,
   onExitStandalone,
@@ -203,11 +215,11 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: pairCode }),
         });
-        const data = (await res.json()) as { token?: string; error?: string };
-        if (!res.ok || !data.token) {
-          throw new Error(data.error || 'Pairing code invalid or expired.');
+        const parsed = await parseResponseJson<{ token?: string; error?: string }>(res);
+        if (!res.ok || !parsed.data?.token) {
+          throw new Error(parsed.data?.error || parsed.text || 'Pairing code invalid or expired.');
         }
-        setOtgToken(data.token);
+        setOtgToken(parsed.data.token);
         setAuthNotice('Paired with your home DeckWrite deck.');
       } catch (err) {
         setAuthError(
@@ -223,10 +235,13 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     try {
       const res = await authedFetch('/api/otg/status');
       if (res.ok) {
-        const data = (await res.json()) as OtgStatusResponse;
-        setStatus(data);
-        if (data.customPublicUrl !== undefined && data.customPublicUrl !== null) {
-          setCustomUrlInput((prev) => prev || data.customPublicUrl || '');
+        const parsed = await parseResponseJson<OtgStatusResponse>(res);
+        if (parsed.data) {
+          const data = parsed.data;
+          setStatus(data);
+          if (data.customPublicUrl !== undefined && data.customPublicUrl !== null) {
+            setCustomUrlInput((prev) => prev || data.customPublicUrl || '');
+          }
         }
       }
     } catch {
@@ -245,29 +260,32 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         return;
       }
       if (res.ok) {
-        const data = (await res.json()) as OtgOverviewResponse;
-        setOverview(data);
-        setStatus(data.otg);
-        if (data.capabilities.opticalDrives.length > 0) {
-          setDrive((prev) =>
-            data.capabilities.opticalDrives.some((d) => d.device === prev)
-              ? prev
-              : data.capabilities.opticalDrives[0].device
-          );
-        }
-        if (data.capabilities.linuxVideoDevices.length > 0) {
-          setLinuxVideo((prev) =>
-            data.capabilities.linuxVideoDevices.some((v) => v.device === prev)
-              ? prev
-              : data.capabilities.linuxVideoDevices[0].device
-          );
-        }
-        if (data.capabilities.linuxAudioDevices.length > 0) {
-          setLinuxAudio((prev) => {
-            if (prev) return prev;
-            const first = data.capabilities.linuxAudioDevices[0];
-            return `${first.backend}|${first.id}`;
-          });
+        const parsed = await parseResponseJson<OtgOverviewResponse>(res);
+        if (parsed.data) {
+          const data = parsed.data;
+          setOverview(data);
+          setStatus(data.otg);
+          if (data.capabilities.opticalDrives.length > 0) {
+            setDrive((prev) =>
+              data.capabilities.opticalDrives.some((d) => d.device === prev)
+                ? prev
+                : data.capabilities.opticalDrives[0].device
+            );
+          }
+          if (data.capabilities.linuxVideoDevices.length > 0) {
+            setLinuxVideo((prev) =>
+              data.capabilities.linuxVideoDevices.some((v) => v.device === prev)
+                ? prev
+                : data.capabilities.linuxVideoDevices[0].device
+            );
+          }
+          if (data.capabilities.linuxAudioDevices.length > 0) {
+            setLinuxAudio((prev) => {
+              if (prev) return prev;
+              const first = data.capabilities.linuxAudioDevices[0];
+              return `${first.backend}|${first.id}`;
+            });
+          }
         }
       }
     } catch {
@@ -566,11 +584,11 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: passcodeInput }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        throw new Error(data.error || 'Authentication failed.');
+      const parsed = await parseResponseJson<{ token?: string; error?: string }>(res);
+      if (!res.ok || !parsed.data?.token) {
+        throw new Error(parsed.data?.error || parsed.text || 'Authentication failed.');
       }
-      setOtgToken(data.token);
+      setOtgToken(parsed.data.token);
       setPasscodeInput('');
       setConfirmPasscodeInput('');
       setAuthNotice(
@@ -602,12 +620,14 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     setAuthNotice(null);
     try {
       const res = await authedFetch('/api/otg/tunnel/start', { method: 'POST' });
-      const data = (await res.json()) as OtgStatusResponse & { error?: string };
+      const parsed = await parseResponseJson<OtgStatusResponse & { error?: string }>(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Unable to start Cloudflare Quick Tunnel.');
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to start Cloudflare Quick Tunnel.');
       }
-      setStatus(data);
-      setAuthNotice(`Encrypted OTG tunnel active at ${data.tunnelUrl}`);
+      if (parsed.data) {
+        setStatus(parsed.data);
+        setAuthNotice(`Encrypted OTG tunnel active at ${parsed.data.tunnelUrl}`);
+      }
     } catch (err) {
       setAuthError(
         err instanceof Error ? err.message : 'Unable to start encrypted tunnel.'
@@ -622,8 +642,11 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     try {
       const res = await authedFetch('/api/otg/tunnel/stop', { method: 'POST' });
       if (res.ok) {
-        setStatus((await res.json()) as OtgStatusResponse);
-        setAuthNotice('OTG tunnel stopped.');
+        const parsed = await parseResponseJson<OtgStatusResponse>(res);
+        if (parsed.data) {
+          setStatus(parsed.data);
+          setAuthNotice('OTG tunnel stopped.');
+        }
       }
     } finally {
       setTunnelBusy(false);
@@ -640,12 +663,14 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ customPublicUrl: customUrlInput }),
       });
-      const data = (await res.json()) as OtgStatusResponse & { error?: string };
+      const parsed = await parseResponseJson<OtgStatusResponse & { error?: string }>(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to save public OTG URL.');
+        throw new Error(parsed.data?.error || parsed.text || 'Failed to save public OTG URL.');
       }
-      setStatus(data);
-      setAuthNotice('Public OTG URL updated.');
+      if (parsed.data) {
+        setStatus(parsed.data);
+        setAuthNotice('Public OTG URL updated.');
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Invalid OTG URL.');
     }
@@ -661,9 +686,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: newPasscodeInput }),
       });
-      const data = (await res.json()) as { error?: string };
+      const parsed = await parseResponseJson<{ error?: string }>(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Unable to update passcode.');
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to update passcode.');
       }
       setNewPasscodeInput('');
       setAuthNotice(
@@ -682,17 +707,18 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       const res = await authedFetch('/api/otg/pairing-code', {
         method: 'POST',
       });
-      const data = (await res.json()) as {
+      const parsed = await parseResponseJson<{
         code?: string;
         expiresAt?: number;
         error?: string;
-      };
-      if (!res.ok || !data.code) {
-        throw new Error(data.error || 'Unable to generate pairing QR.');
+      }>(res);
+      if (!res.ok || !parsed.data?.code) {
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to generate pairing QR.');
       }
+      const data = parsed.data;
       const baseOrigin =
         status?.activeUrl || status?.tunnelUrl || status?.customPublicUrl || window.location.origin;
-      const pairUrl = `${baseOrigin.replace(/\/+$/, '')}/otg?pair=${encodeURIComponent(data.code)}`;
+      const pairUrl = `${baseOrigin.replace(/\/+$/, '')}/otg?pair=${encodeURIComponent(data.code!)}`;
       const qrDataUrl = await QRCode.toDataURL(pairUrl, {
         width: 220,
         margin: 2,
@@ -766,8 +792,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayloadFromControls()),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to start recording.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Failed to start recording.');
       setActionNotice('Recording started remotely on home DeckWrite PC.');
       await refreshOverview();
     } catch (err) {
@@ -784,8 +810,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     setActionBusy(true);
     try {
       const res = await authedFetch('/api/otg/job/stop', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to stop recording.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Failed to stop recording.');
       setActionNotice('Stopping recording early & authoring DVD-Video...');
       await refreshOverview();
     } catch (err) {
@@ -802,8 +828,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     setActionBusy(true);
     try {
       const res = await authedFetch('/api/otg/job/abort', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to abort job.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Failed to abort job.');
       setActionNotice('Abort signal sent.');
       await refreshOverview();
     } catch (err) {
@@ -823,8 +849,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drive, formatMode: 'quick' }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Format failed.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Format failed.');
       setActionNotice(`Formatted DVD-RW in ${drive}.`);
       await refreshOverview();
     } catch (err) {
@@ -844,8 +870,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drive }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Eject failed.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Eject failed.');
       setActionNotice(`Ejected ${drive} remotely.`);
       await refreshOverview();
     } catch (err) {
@@ -879,8 +905,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           audioBackend,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Unable to start capture input.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Unable to start capture input.');
       setActionNotice('Capture card feed refreshed for OTG viewing.');
     } catch (err) {
       setActionError(
@@ -908,8 +934,8 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           payload: buildPayloadFromControls(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Scheduling failed.');
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Scheduling failed.');
       setActionNotice(
         scheduleTiming === 'delay'
           ? `Scheduled recording starting in ${delayMinutes} min.`

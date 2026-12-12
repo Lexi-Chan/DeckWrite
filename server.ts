@@ -1202,8 +1202,14 @@ async function startServer() {
   });
 
   app.post('/api/otg/logout', (req, res) => {
-    otg.logoutSession(otg.verifyBearerRequest(req));
-    res.json({ success: true });
+    try {
+      otg.logoutSession(otg.verifyBearerRequest(req));
+      res.json({ success: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Logout failed.',
+      });
+    }
   });
 
   app.post('/api/otg/passcode', requireOtgHostOrBearer, (req, res) => {
@@ -1231,13 +1237,25 @@ async function startServer() {
   });
 
   app.post('/api/otg/pairing-code', requireOtgHostOrBearer, (_req, res) => {
-    const grant = otg.createPairingGrant();
-    res.json(grant);
+    try {
+      const grant = otg.createPairingGrant();
+      res.json(grant);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to generate pairing grant.',
+      });
+    }
   });
 
   app.post('/api/otg/revoke-all', requireOtgHostOrBearer, (_req, res) => {
-    otg.revokeAllSessions();
-    res.json({ success: true });
+    try {
+      otg.revokeAllSessions();
+      res.json({ success: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to revoke sessions.',
+      });
+    }
   });
 
   app.post('/api/otg/tunnel/start', requireOtgHostOrBearer, async (req, res) => {
@@ -1253,9 +1271,15 @@ async function startServer() {
   });
 
   app.post('/api/otg/tunnel/stop', requireOtgHostOrBearer, async (req, res) => {
-    otg.stopTunnel();
-    const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
-    res.json(status);
+    try {
+      otg.stopTunnel();
+      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to stop tunnel.',
+      });
+    }
   });
 
   app.get('/api/otg/overview', requireOtgBearer, async (req, res) => {
@@ -1425,13 +1449,25 @@ async function startServer() {
   });
 
   app.post('/api/otg/job/stop', requireOtgBearer, (_req, res) => {
-    engine.stopRecordingEarly();
-    res.json({ success: true, state: engine.getState() });
+    try {
+      engine.stopRecordingEarly();
+      res.json({ success: true, state: engine.getState() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to stop recording.',
+      });
+    }
   });
 
   app.post('/api/otg/job/abort', requireOtgBearer, (_req, res) => {
-    engine.abortJob();
-    res.json({ success: true, state: engine.getState() });
+    try {
+      engine.abortJob();
+      res.json({ success: true, state: engine.getState() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to abort recording.',
+      });
+    }
   });
 
   app.post('/api/otg/disc/format', requireOtgBearer, async (req, res) => {
@@ -1490,8 +1526,14 @@ async function startServer() {
   });
 
   app.post('/api/otg/schedule/:id/cancel', requireOtgBearer, (req, res) => {
-    const ok = engine.cancelScheduledRecording(String(req.params.id || ''));
-    res.json({ success: ok, schedules: engine.getScheduledRecordings() });
+    try {
+      const ok = engine.cancelScheduledRecording(String(req.params.id || ''));
+      res.json({ success: ok, schedules: engine.getScheduledRecordings() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to cancel schedule.',
+      });
+    }
   });
 
   // Vite dev middleware or static production serving
