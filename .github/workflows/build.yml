@@ -74,6 +74,8 @@ jobs:
         run: |
           dpkg-deb --info dist-deb/deckwrite_*_all.deb
           dpkg-deb --contents dist-deb/deckwrite_*_all.deb
+          test -s dist-deb/deckwrite-os-kit-*.tar.gz
+          ls -lh dist-deb/deckwrite_*_all.deb dist-deb/deckwrite-os-kit-*.tar.gz
 
       - name: Upload .deb and OS Kit artifacts
         uses: actions/upload-artifact@v7
@@ -82,6 +84,8 @@ jobs:
           path: |
             dist-deb/deckwrite_*_all.deb
             dist-deb/deckwrite-os-kit-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
   build-windows:
     name: Build Windows x64 (${{ needs.prepare-version.outputs.version }})
@@ -315,19 +319,6 @@ jobs:
               gh release delete-asset "$TARGET_TAG" "$asset" --repo "${{ github.repository }}" -y || true
             done
           fi
-
-      - name: Prune older workflow artifacts from previous runs
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api --paginate "repos/${{ github.repository }}/actions/artifacts" \
-            -q ".artifacts[] | select(.workflow_run.id != ${{ github.run_id }}) | .id" | while read -r aid; do
-            if [ -n "$aid" ]; then
-              echo "Deleting old workflow artifact ID $aid"
-              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${aid}" >/dev/null 2>&1 || true
-            fi
-          done
 
       - name: List new release assets
         run: ls -lh release-assets
