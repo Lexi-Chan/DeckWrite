@@ -103,10 +103,24 @@ function pickSupportedRecorderMime(): string {
   return 'video/webm';
 }
 
+async function parseJsonSafe<T>(
+  res: Response
+): Promise<{ data?: T; text: string }> {
+  const text = await res.text();
+  try {
+    return { data: JSON.parse(text) as T, text };
+  } catch {
+    return { text };
+  }
+}
+
 export function App() {
-  const [isOtgStandalone, setIsOtgStandalone] = useState<boolean>(() =>
-    /^\/otg\/?$/i.test(window.location.pathname)
+  const [isOtgStandalone, setIsOtgStandalone] = useState<boolean>(
+    () =>
+      /^\/otg\/?$/i.test(window.location.pathname) ||
+      new URLSearchParams(window.location.search).has('pair')
   );
+  const [otgToken, setOtgToken] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('deck');
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(
     null
@@ -247,7 +261,9 @@ export function App() {
     try {
       const res = await fetch('/api/system/status');
       if (res.ok) {
-        const data = (await res.json()) as SystemCapabilities;
+        const parsed = await parseJsonSafe<SystemCapabilities>(res);
+        if (!parsed.data) return;
+        const data = parsed.data;
         setCapabilities(data);
         if (data.opticalDrives.length > 0) {
           setDrive((prev) =>
@@ -297,14 +313,17 @@ export function App() {
           fetch('/api/job/history'),
           fetch('/api/schedule'),
         ]);
-        if (sRes.ok) setJobState(normalizeJobState(await sRes.json()));
+        if (sRes.ok) {
+          const parsed = await parseJsonSafe<unknown>(sRes);
+          if (parsed.data) setJobState(normalizeJobState(parsed.data));
+        }
         if (hRes.ok) {
-          const hist = await hRes.json();
-          if (Array.isArray(hist)) setHistory(hist as CompletedJobRecord[]);
+          const parsed = await parseJsonSafe<unknown>(hRes);
+          if (Array.isArray(parsed.data)) setHistory(parsed.data as CompletedJobRecord[]);
         }
         if (scRes.ok) {
-          const sched = await scRes.json();
-          if (Array.isArray(sched)) setSchedules(sched as ScheduledRecording[]);
+          const parsed = await parseJsonSafe<unknown>(scRes);
+          if (Array.isArray(parsed.data)) setSchedules(parsed.data as ScheduledRecording[]);
         }
       } catch {
         // ignore
@@ -504,8 +523,8 @@ export function App() {
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to open direct capture preview.');
+        const parsed = await parseJsonSafe<{ error?: string }>(res);
+        throw new Error(parsed.data?.error || parsed.text || 'Failed to open direct capture preview.');
       }
       setV4l2StreamUrl(`/api/preview/v4l2-stream?t=${Date.now()}`);
       setPreviewActive(true);
@@ -664,11 +683,11 @@ export function App() {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to start recording job.');
+      const parsed = await parseJsonSafe<{ error?: string } & Partial<ActiveJobState>>(res);
+      if (!res.ok || !parsed.data) {
+        throw new Error(parsed.data?.error || parsed.text || 'Failed to start recording job.');
       }
-      setJobState(normalizeJobState(data));
+      setJobState(normalizeJobState(parsed.data));
       if (captureEngine === 'linux-v4l2' && previewActive) {
         // Re-bind <video> to live recording tee stream
         setV4l2StreamUrl(`/api/preview/v4l2-stream?t=${Date.now()}`);
@@ -687,9 +706,9 @@ export function App() {
     setActionNotice(null);
     try {
       const res = await fetch('/api/job/stop', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to stop recording.');
-      if (data.state) setJobState(normalizeJobState(data.state));
+      const parsed = await parseJsonSafe<{ error?: string; state?: unknown }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Failed to stop recording.');
+      if (parsed.data?.state) setJobState(normalizeJobState(parsed.data.state));
       setActionNotice('Stopping recording early and authoring DVD-Video...');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to stop recording.');
@@ -701,9 +720,9 @@ export function App() {
     setActionNotice(null);
     try {
       const res = await fetch('/api/job/abort', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to abort job.');
-      if (data.state) setJobState(normalizeJobState(data.state));
+      const parsed = await parseJsonSafe<{ error?: string; state?: unknown }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Failed to abort job.');
+      if (parsed.data?.state) setJobState(normalizeJobState(parsed.data.state));
       setActionNotice('Abort signal sent to active job.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to abort job.');
@@ -720,13 +739,16 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drive, formatMode }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Disc format failed.');
+      const parsed = await parseJsonSafe<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Disc format failed.');
       setActionNotice(
         `DVD-RW in ${drive} formatted — next job on ${drive} will skip formatting and run Record & Burn directly.`
       );
       const stateRes = await fetch('/api/job/state');
-      if (stateRes.ok) setJobState(normalizeJobState(await stateRes.json()));
+      if (stateRes.ok) {
+        const parsedState = await parseJsonSafe<unknown>(stateRes);
+        if (parsedState.data) setJobState(normalizeJobState(parsedState.data));
+      }
       await refreshSystemStatus();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Format failed.');
@@ -744,11 +766,14 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drive }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Eject failed.');
+      const parsed = await parseJsonSafe<{ error?: string }>(res);
+      if (!res.ok) throw new Error(parsed.data?.error || parsed.text || 'Eject failed.');
       setActionNotice(`Ejected tray for ${drive}.`);
       const stateRes = await fetch('/api/job/state');
-      if (stateRes.ok) setJobState(normalizeJobState(await stateRes.json()));
+      if (stateRes.ok) {
+        const parsedState = await parseJsonSafe<unknown>(stateRes);
+        if (parsedState.data) setJobState(normalizeJobState(parsedState.data));
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Eject failed.');
     }
@@ -842,6 +867,8 @@ export function App() {
     return (
       <OtgModeView
         standalone={true}
+        otgToken={otgToken}
+        onOtgTokenChange={setOtgToken}
         onExitStandalone={() => {
           window.history.pushState({}, '', '/');
           setIsOtgStandalone(false);
@@ -1021,8 +1048,13 @@ export function App() {
           </div>
         )}
 
-        {activeTab === 'deck' && (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <div
+          className={
+            activeTab === 'deck'
+              ? 'grid grid-cols-1 xl:grid-cols-12 gap-6 items-start'
+              : 'hidden'
+          }
+        >
             {/* Left Primary Anchor: Live Capture Monitor + 5-Stage Pipeline */}
             <div className="xl:col-span-8 space-y-6">
               <CaptureMonitor
@@ -1683,11 +1715,12 @@ export function App() {
               </section>
             </aside>
           </div>
-        )}
 
         {activeTab === 'otg' && (
           <OtgModeView
             standalone={false}
+            otgToken={otgToken}
+            onOtgTokenChange={setOtgToken}
             defaultDrive={drive}
             defaultTvStandard={tvStandard}
             defaultQualityMode={qualityMode}

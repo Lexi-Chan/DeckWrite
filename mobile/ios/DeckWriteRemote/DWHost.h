@@ -7,4 +7,6 @@
 @property (nonatomic, copy) NSString *hostname;
 @property (nonatomic, copy) NSString *udn;
 @property (nonatomic, copy) NSString *discoverySource;
+@property (nonatomic, assign) BOOL otgMode;
+@property (nonatomic, copy) NSString *otgToken;
 @end

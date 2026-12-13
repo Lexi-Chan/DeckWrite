@@ -105,8 +105,13 @@ export const REMOTE_LEGACY_HTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="topbar">
-    <div class="title">DeckWrite Remote</div>
-    <div class="subtitle" id="hostLabel">Connecting via UPnP / LAN HTTP...</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div>
+        <div class="title">DeckWrite Remote</div>
+        <div class="subtitle" id="hostLabel">Connecting via UPnP / LAN HTTP...</div>
+      </div>
+      <a class="btn btn-green" href="/otg" style="text-decoration:none;margin:0;padding:8px 12px;font-size:12px;">Switch to OTG Mode (/otg)</a>
+    </div>
   </div>
 
   <div class="wrap">

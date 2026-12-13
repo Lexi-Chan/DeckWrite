@@ -1154,10 +1154,12 @@ async function startServer() {
       if (payload) {
         otg.markViewerActive(payload.jti);
       }
-      const includeSensitive = Boolean(payload || otg.isTrustedLocalRequest(req));
+      const trustedLocal = otg.isTrustedLocalRequest(req);
+      const includeSensitive = Boolean(payload || trustedLocal);
       const status = await otg.getPublicStatus(
         includeSensitive,
-        deriveRequestOrigin(req)
+        deriveRequestOrigin(req),
+        trustedLocal
       );
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json({
@@ -1233,7 +1235,11 @@ async function startServer() {
   app.post('/api/otg/config', requireOtgHostOrBearer, async (req, res) => {
     try {
       otg.setCustomPublicUrl(String(req.body?.customPublicUrl || ''));
-      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      const status = await otg.getPublicStatus(
+        true,
+        deriveRequestOrigin(req),
+        otg.isTrustedLocalRequest(req)
+      );
       res.json(status);
     } catch (err) {
       res.status(400).json({
@@ -1267,7 +1273,11 @@ async function startServer() {
   app.post('/api/otg/tunnel/start', requireOtgHostOrBearer, async (req, res) => {
     try {
       const { tunnelUrl } = await otg.startTunnel();
-      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      const status = await otg.getPublicStatus(
+        true,
+        deriveRequestOrigin(req),
+        otg.isTrustedLocalRequest(req)
+      );
       res.json({ ...status, tunnelUrl });
     } catch (err) {
       res.status(400).json({
@@ -1279,7 +1289,11 @@ async function startServer() {
   app.post('/api/otg/tunnel/stop', requireOtgHostOrBearer, async (req, res) => {
     try {
       otg.stopTunnel();
-      const status = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      const status = await otg.getPublicStatus(
+        true,
+        deriveRequestOrigin(req),
+        otg.isTrustedLocalRequest(req)
+      );
       res.json(status);
     } catch (err) {
       res.status(400).json({
@@ -1291,7 +1305,11 @@ async function startServer() {
   app.get('/api/otg/overview', requireOtgBearer, async (req, res) => {
     try {
       const caps = await getCachedCapabilities(false);
-      const otgStatus = await otg.getPublicStatus(true, deriveRequestOrigin(req));
+      const otgStatus = await otg.getPublicStatus(
+        true,
+        deriveRequestOrigin(req),
+        otg.isTrustedLocalRequest(req)
+      );
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json({
         otg: otgStatus,
@@ -1411,9 +1429,13 @@ async function startServer() {
 
   app.post('/api/otg/preview/start', requireOtgBearer, async (req, res) => {
     try {
-      const videoDevice = validateVideoDevice(
-        String(req.body?.videoDevice || '')
-      );
+      const rawVideo = String(req.body?.videoDevice || '').trim();
+      if (!rawVideo) {
+        await engine.ensureRemoteHardwarePreview();
+        res.json({ success: true, previewState: engine.getHardwarePreviewStatus() });
+        return;
+      }
+      const videoDevice = validateVideoDevice(rawVideo);
       const audioDevice = req.body?.audioDevice
         ? validateAudioDeviceId(String(req.body.audioDevice))
         : undefined;
@@ -1541,6 +1563,37 @@ async function startServer() {
       });
     }
   });
+
+  // Ensure unknown or malformed /api/* and /upnp/* requests never fall through to HTML error pages
+  app.use('/api', (req, res) => {
+    res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+  });
+
+  app.use('/upnp', (_req, res) => {
+    res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+    res.status(404).send(buildSoapFault('UPnP endpoint not found.'));
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api/')) {
+        const status =
+          typeof (err as { status?: number })?.status === 'number'
+            ? (err as { status: number }).status
+            : 400;
+        const message =
+          err instanceof Error ? err.message : 'Invalid API request payload.';
+        res.status(status).json({ error: message });
+        return;
+      }
+      next(err);
+    }
+  );
 
   // Vite dev middleware or static production serving
   const candidateDistDirs = [

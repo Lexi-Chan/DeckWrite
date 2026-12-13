@@ -37,6 +37,8 @@ export interface OtgPublicStatus {
   authMode: 'env' | 'claimed' | 'unclaimed';
   hostOs: string;
   hostname: string;
+  trustedLocalHost?: boolean;
+  originAlreadyPublicHttps?: boolean;
   tunnelRunning: boolean;
   tunnelStarting: boolean;
   cloudflaredInstalled: boolean;
@@ -58,6 +60,7 @@ export class OtgService {
   private tunnelUrl: string | null = null;
   private tunnelStarting = false;
   private tunnelError: string | null = null;
+  private cloudflaredDownloading: Promise<string | null> | null = null;
   private minTokenIssuedAt = 0;
   private revokedJtis = new Set<string>();
   private pairingGrants = new Map<string, PairingGrant>();
@@ -389,10 +392,23 @@ export class OtgService {
     return 'curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o cloudflared.deb && sudo dpkg -i cloudflared.deb';
   }
 
+  private getManagedBinDir(): string {
+    try {
+      const dir = path.join(os.homedir(), '.deckwrite', 'bin');
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    } catch {
+      const tmp = path.join(os.tmpdir(), 'deckwrite-bin');
+      fs.mkdirSync(tmp, { recursive: true });
+      return tmp;
+    }
+  }
+
   public async resolveCloudflaredBinary(): Promise<string | null> {
     const platform = os.platform();
     const exeName = platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
     const localCandidates = [
+      path.join(this.getManagedBinDir(), exeName),
       path.join(process.cwd(), 'bin', exeName),
       path.join(path.dirname(process.argv[1] || process.cwd()), 'bin', exeName),
     ];
@@ -425,6 +441,90 @@ export class OtgService {
     }
   }
 
+  private getCloudflaredDownloadSpec(): { url: string; archiveType: 'raw' | 'tgz' } | null {
+    const platform = os.platform();
+    const arch = os.arch();
+    if (platform === 'linux') {
+      const suffix =
+        arch === 'arm64' ? 'arm64' : arch === 'arm' ? 'arm' : arch === 'x64' ? 'amd64' : null;
+      if (!suffix) return null;
+      return {
+        url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${suffix}`,
+        archiveType: 'raw',
+      };
+    }
+    if (platform === 'darwin') {
+      const suffix = arch === 'arm64' ? 'arm64' : 'amd64';
+      return {
+        url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-${suffix}.tgz`,
+        archiveType: 'tgz',
+      };
+    }
+    if (platform === 'win32') {
+      const suffix = arch === 'ia32' ? '386' : 'amd64';
+      return {
+        url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-${suffix}.exe`,
+        archiveType: 'raw',
+      };
+    }
+    return null;
+  }
+
+  private async ensureCloudflaredBinary(): Promise<string | null> {
+    const existing = await this.resolveCloudflaredBinary();
+    if (existing) return existing;
+    if (this.cloudflaredDownloading) return this.cloudflaredDownloading;
+
+    const spec = this.getCloudflaredDownloadSpec();
+    if (!spec) return null;
+
+    this.cloudflaredDownloading = (async () => {
+      const exeName = os.platform() === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+      const binDir = this.getManagedBinDir();
+      const targetPath = path.join(binDir, exeName);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30_000);
+      try {
+        const resp = await fetch(spec.url, { signal: ctrl.signal, redirect: 'follow' });
+        if (!resp.ok) return null;
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length < 100_000) return null;
+
+        if (spec.archiveType === 'tgz') {
+          const tgzPath = path.join(binDir, 'cloudflared.tgz');
+          fs.writeFileSync(tgzPath, buf);
+          try {
+            await execFileAsync('tar', ['-xzf', tgzPath, '-C', binDir], { timeout: 15_000 });
+          } finally {
+            fs.rmSync(tgzPath, { force: true });
+          }
+        } else {
+          fs.writeFileSync(targetPath, buf, { mode: 0o755 });
+        }
+
+        if (fs.existsSync(targetPath)) {
+          if (os.platform() !== 'win32') {
+            fs.chmodSync(targetPath, 0o755);
+          }
+          return targetPath;
+        }
+        return null;
+      } catch {
+        try {
+          fs.rmSync(targetPath, { force: true });
+        } catch {
+          // ignore
+        }
+        return null;
+      } finally {
+        clearTimeout(timer);
+        this.cloudflaredDownloading = null;
+      }
+    })();
+
+    return this.cloudflaredDownloading;
+  }
+
   public async startTunnel(): Promise<{ tunnelUrl: string }> {
     if (this.tunnelProc && this.tunnelUrl) {
       return { tunnelUrl: this.tunnelUrl };
@@ -433,10 +533,10 @@ export class OtgService {
       throw new Error('Encrypted OTG tunnel is already connecting...');
     }
 
-    const bin = await this.resolveCloudflaredBinary();
+    const bin = await this.ensureCloudflaredBinary();
     if (!bin) {
       throw new Error(
-        `cloudflared is not installed on this computer. Install it (${this.getCloudflaredInstallHint()}) or enter a Tailscale / custom HTTPS URL.`
+        `cloudflared is not installed on this computer and auto-download failed. Install it (${this.getCloudflaredInstallHint()}) or enter a Tailscale / custom HTTPS URL.`
       );
     }
 
@@ -519,12 +619,28 @@ export class OtgService {
     }
   }
 
-  public async getPublicStatus(includeSensitive: boolean, fallbackOrigin?: string): Promise<OtgPublicStatus> {
+  public async getPublicStatus(
+    includeSensitive: boolean,
+    fallbackOrigin?: string,
+    trustedLocalHost = false
+  ): Promise<OtgPublicStatus> {
     const hasCloudflared = Boolean(await this.resolveCloudflaredBinary());
+    const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const resolvedOrigin =
+      (appUrl && /^https?:\/\//i.test(appUrl) ? appUrl : null) ||
+      fallbackOrigin ||
+      null;
+    const originIsPublicHttps = Boolean(
+      resolvedOrigin &&
+        /^https:\/\//i.test(resolvedOrigin) &&
+        !/^https:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.)/i.test(resolvedOrigin)
+    );
     const base: OtgPublicStatus = {
       authMode: this.getAuthMode(),
       hostOs: os.platform(),
       hostname: os.hostname(),
+      trustedLocalHost,
+      originAlreadyPublicHttps: originIsPublicHttps,
       tunnelRunning: Boolean(this.tunnelProc && this.tunnelUrl),
       tunnelStarting: this.tunnelStarting,
       cloudflaredInstalled: hasCloudflared,
@@ -532,13 +648,11 @@ export class OtgService {
       activeOtgViewers: this.getActiveViewerCount(),
     };
     if (includeSensitive) {
-      const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
       const custom = this.config.customPublicUrl || null;
       const activeUrl =
         this.tunnelUrl ||
         custom ||
-        (appUrl && /^https?:\/\//i.test(appUrl) ? appUrl : null) ||
-        fallbackOrigin ||
+        resolvedOrigin ||
         null;
       base.tunnelUrl = this.tunnelUrl;
       base.tunnelError = this.tunnelError;

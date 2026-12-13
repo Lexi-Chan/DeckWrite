@@ -14,74 +14,221 @@
         android:textSize="22sp"
         android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/txtScanStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Tap Scan Network to find computers running DeckWrite via UPnP &amp; LAN."
-        android:textColor="#94A3B8"
-        android:textSize="13sp" />
-
-    <Button
-        android:id="@+id/btnScan"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="#DC2626"
-        android:padding="12dp"
-        android:text="Scan Network (UPnP + LAN)"
-        android:textColor="#FFFFFF"
-        android:textStyle="bold" />
-
+    <!-- Mode Switcher: LAN / UPnP vs OTG Anywhere -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
         android:background="#12151B"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:padding="4dp">
 
-        <EditText
-            android:id="@+id/edtManualHost"
+        <Button
+            android:id="@+id/btnModeLan"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginRight="4dp"
+            android:layout_weight="1"
+            android:background="#DC2626"
+            android:text="LAN / UPnP"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnModeOtg"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="Manual IP:3000 (e.g. 192.168.1.50:3000)"
-            android:inputType="textUri"
-            android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#64748B"
+            android:background="#1F2430"
+            android:text="OTG Anywhere"
+            android:textColor="#CBD5E1"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- LAN / UPnP Mode Container -->
+    <LinearLayout
+        android:id="@+id/layoutLanMode"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/txtScanStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Tap Scan Network to find computers running DeckWrite via UPnP &amp; LAN."
+            android:textColor="#94A3B8"
             android:textSize="13sp" />
 
         <Button
-            android:id="@+id/btnConnectManual"
-            android:layout_width="wrap_content"
+            android:id="@+id/btnScan"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginLeft="8dp"
-            android:background="#1F2430"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp"
-            android:text="Connect"
-            android:textColor="#FFFFFF" />
+            android:layout_marginTop="10dp"
+            android:background="#DC2626"
+            android:padding="12dp"
+            android:text="Scan Network (UPnP + LAN)"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="#12151B"
+            android:orientation="horizontal"
+            android:padding="8dp">
+
+            <EditText
+                android:id="@+id/edtManualHost"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Manual IP:3000 (e.g. 192.168.1.50:3000)"
+                android:inputType="textUri"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnConnectManual"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="#1F2430"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:text="Connect"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="6dp"
+            android:text="DISCOVERED DECKWRITE SERVERS"
+            android:textColor="#64748B"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <ListView
+            android:id="@+id/listHosts"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:divider="#1E293B"
+            android:dividerHeight="1dp" />
     </LinearLayout>
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:layout_marginBottom="6dp"
-        android:text="DISCOVERED DECKWRITE SERVERS"
-        android:textColor="#64748B"
-        android:textSize="11sp"
-        android:textStyle="bold" />
-
-    <ListView
-        android:id="@+id/listHosts"
+    <!-- OTG Anywhere Mode Container -->
+    <ScrollView
+        android:id="@+id/layoutOtgMode"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="10dp"
         android:layout_weight="1"
-        android:divider="#1E293B"
-        android:dividerHeight="1dp" />
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#12151B"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="OTG ANYWHERE CONNECTION"
+                android:textColor="#34D399"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Connect over LTE/5G or public Wi-Fi using your Cloudflare Tunnel URL (trycloudflare.com), HTTPS origin, Tailscale URL, or pasted Phone Pairing link (?pair=CODE)."
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="OTG Tunnel URL or Pairing Link:"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/edtOtgUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:hint="https://xxxx.trycloudflare.com or .../otg?pair=CODE"
+                android:inputType="textUri"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="OTG Passcode (optional when using ?pair= link):"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/edtOtgPasscode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:hint="6+ character OTG passcode"
+                android:inputType="textPassword"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnConnectOtg"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="#059669"
+                android:padding="12dp"
+                android:text="Connect to Home Deck (OTG)"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnOpenOtgWeb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#1F2430"
+                android:padding="10dp"
+                android:text="Open /otg Web App in Browser"
+                android:textColor="#93C5FD"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/txtOtgStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Enter your DeckWrite HTTPS / Tunnel URL above to watch live video/audio, burn discs, or schedule recordings from anywhere."
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </ScrollView>
 
 </LinearLayout>

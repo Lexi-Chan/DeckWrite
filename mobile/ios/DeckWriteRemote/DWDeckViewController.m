@@ -6,6 +6,7 @@
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIImageView *previewImageView;
+@property (nonatomic, strong) UIButton *wakePreviewButton;
 @property (nonatomic, strong) UIButton *toggleAudioButton;
 @property (nonatomic, strong) UIButton *togglePreviewButton;
 @property (nonatomic, strong) UIButton *recordNowButton;
@@ -132,6 +133,9 @@
     self.previewImageView.clipsToBounds = YES;
     [self.scrollView addSubview:self.previewImageView];
 
+    self.wakePreviewButton = [self makeButtonWithTitle:@"Wake Feed" color:[UIColor colorWithRed:0.12 green:0.23 blue:0.54 alpha:1.0] target:@selector(onWakePreview)];
+    [self.scrollView addSubview:self.wakePreviewButton];
+
     self.toggleAudioButton = [self makeButtonWithTitle:@"Audio: On" color:[UIColor colorWithRed:0.02 green:0.47 blue:0.34 alpha:1.0] target:@selector(toggleAudio)];
     [self.scrollView addSubview:self.toggleAudioButton];
 
@@ -153,7 +157,8 @@
     self.ejectButton = [self makeButtonWithTitle:@"Eject" color:[UIColor colorWithRed:0.12 green:0.14 blue:0.19 alpha:1.0] target:@selector(onEject)];
     [self.scrollView addSubview:self.ejectButton];
 
-    self.legacyBrowserButton = [self makeButtonWithTitle:@"Open Legacy Browser Remote (/remote)" color:[UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:1.0] target:@selector(onOpenBrowser)];
+    NSString *browserTitle = self.host.otgMode ? @"Open OTG Web App (/otg)" : @"Open Legacy Browser Remote (/remote)";
+    self.legacyBrowserButton = [self makeButtonWithTitle:browserTitle color:[UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:1.0] target:@selector(onOpenBrowser)];
     [self.scrollView addSubview:self.legacyBrowserButton];
 
     self.engineSegment = [[UISegmentedControl alloc] initWithItems:@[ @"Direct Hardware", @"Browser Capture" ]];
@@ -228,18 +233,34 @@
     [self.audioStreamer stop];
 }
 
+- (NSString *)authToken {
+    return self.host.otgMode ? self.host.otgToken : nil;
+}
+
+- (NSString *)previewMjpegUrl {
+    return self.host.otgMode
+        ? [self.host.baseUrl stringByAppendingString:@"/api/otg/preview.mjpeg?fps=12"]
+        : [self.host.baseUrl stringByAppendingString:@"/api/remote/preview.mjpeg"];
+}
+
+- (NSString *)previewPcmUrl {
+    return self.host.otgMode
+        ? [self.host.baseUrl stringByAppendingString:@"/api/otg/preview.pcm"]
+        : [self.host.baseUrl stringByAppendingString:@"/api/remote/preview.pcm"];
+}
+
 - (void)startPollingAndPreview {
     [self.pollTimer invalidate];
     [self refreshInfo];
     self.pollTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(refreshInfo) userInfo:nil repeats:YES];
     if (self.previewPlaying) {
         __weak typeof(self) weakSelf = self;
-        [self.streamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.mjpeg"] onFrame:^(UIImage *image) {
+        [self.streamer startWithUrlString:[self previewMjpegUrl] bearerToken:[self authToken] onFrame:^(UIImage *image) {
             weakSelf.previewImageView.image = image;
         }];
     }
     if (self.audioPlaying) {
-        [self.audioStreamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.pcm"]];
+        [self.audioStreamer startWithUrlString:[self previewPcmUrl] bearerToken:[self authToken]];
     }
 }
 
@@ -266,8 +287,10 @@
     y += videoH + 8.0;
 
     CGFloat halfW = (cw - 8.0) / 2.0;
-    self.toggleAudioButton.frame = CGRectMake(pad, y, halfW, 34.0);
-    self.togglePreviewButton.frame = CGRectMake(pad + halfW + 8.0, y, halfW, 34.0);
+    CGFloat thirdMediaW = (cw - 16.0) / 3.0;
+    self.wakePreviewButton.frame = CGRectMake(pad, y, thirdMediaW, 34.0);
+    self.toggleAudioButton.frame = CGRectMake(pad + thirdMediaW + 8.0, y, thirdMediaW, 34.0);
+    self.togglePreviewButton.frame = CGRectMake(pad + (thirdMediaW + 8.0) * 2.0, y, thirdMediaW, 34.0);
     y += 42.0;
 
     CGFloat recW = cw * 0.63;
@@ -517,11 +540,44 @@
     NSString *sid = item[@"id"];
     if (![sid isKindOfClass:[NSString class]]) return;
 
-    NSString *url = [NSString stringWithFormat:@"%@/api/schedule/%@/cancel", self.host.baseUrl, sid];
+    NSString *fmt = self.host.otgMode ? @"%@/api/otg/schedule/%@/cancel" : @"%@/api/schedule/%@/cancel";
+    NSString *url = [NSString stringWithFormat:fmt, self.host.baseUrl, sid];
     __weak typeof(self) weakSelf = self;
-    [DWDeckClient postJson:url body:@{} completion:^(NSDictionary *json, NSError *error) {
+    [DWDeckClient postJson:url body:@{} bearerToken:[self authToken] completion:^(NSDictionary *json, NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         [weakSelf refreshInfo];
+    }];
+}
+
+- (void)onWakePreview {
+    [self showNotice:@"Waking capture input..."];
+    NSMutableDictionary *body = [NSMutableDictionary dictionary];
+    if (self.engineSegment.selectedSegmentIndex == 0) {
+        if (self.selectedDirectVideoId.length > 0) body[@"videoDevice"] = self.selectedDirectVideoId;
+        if (self.selectedDirectAudioId.length > 0) {
+            body[@"audioDevice"] = self.selectedDirectAudioId;
+            body[@"audioBackend"] = self.selectedDirectAudioBackend ?: @"pulse";
+        }
+    }
+    NSString *endpoint = self.host.otgMode ? @"/api/otg/preview/start" : @"/api/preview/v4l2/start";
+    __weak typeof(self) weakSelf = self;
+    [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:endpoint]
+                      body:body
+               bearerToken:[self authToken]
+                completion:^(NSDictionary *json, NSError *error) {
+        if (error) {
+            [weakSelf showError:error.localizedDescription];
+            return;
+        }
+        [weakSelf showNotice:@"Capture feed awakened."];
+        if (weakSelf.previewPlaying) {
+            [weakSelf.streamer startWithUrlString:[weakSelf previewMjpegUrl] bearerToken:[weakSelf authToken] onFrame:^(UIImage *image) {
+                weakSelf.previewImageView.image = image;
+            }];
+        }
+        if (weakSelf.audioPlaying) {
+            [weakSelf.audioStreamer startWithUrlString:[weakSelf previewPcmUrl] bearerToken:[weakSelf authToken]];
+        }
     }];
 }
 
@@ -530,7 +586,7 @@
     if (self.audioPlaying) {
         [self.toggleAudioButton setTitle:@"Audio: On" forState:UIControlStateNormal];
         self.toggleAudioButton.backgroundColor = [UIColor colorWithRed:0.02 green:0.47 blue:0.34 alpha:1.0];
-        [self.audioStreamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.pcm"]];
+        [self.audioStreamer startWithUrlString:[self previewPcmUrl] bearerToken:[self authToken]];
     } else {
         [self.toggleAudioButton setTitle:@"Audio: Muted" forState:UIControlStateNormal];
         self.toggleAudioButton.backgroundColor = [UIColor colorWithRed:0.20 green:0.25 blue:0.33 alpha:1.0];
@@ -543,7 +599,7 @@
     if (self.previewPlaying) {
         [self.togglePreviewButton setTitle:@"Pause Video" forState:UIControlStateNormal];
         __weak typeof(self) weakSelf = self;
-        [self.streamer startWithUrlString:[self.host.baseUrl stringByAppendingString:@"/api/remote/preview.mjpeg"] onFrame:^(UIImage *image) {
+        [self.streamer startWithUrlString:[self previewMjpegUrl] bearerToken:[self authToken] onFrame:^(UIImage *image) {
             weakSelf.previewImageView.image = image;
         }];
     } else {
@@ -554,8 +610,17 @@
 
 - (void)refreshInfo {
     __weak typeof(self) weakSelf = self;
-    [DWDeckClient getRemoteInfo:self.host.baseUrl completion:^(NSDictionary *json, NSError *error) {
+    DWJsonCompletion handleInfo = ^(NSDictionary *json, NSError *error) {
         if (error || !json) {
+            if (weakSelf.host.otgMode && error.code == 401) {
+                [weakSelf.pollTimer invalidate];
+                weakSelf.pollTimer = nil;
+                [weakSelf.streamer stop];
+                [weakSelf.audioStreamer stop];
+                weakSelf.statusLabel.text = @"OTG session expired. Return and reconnect with your passcode.";
+                [weakSelf showNotice:@"OTG session expired — sign in again."];
+                return;
+            }
             weakSelf.statusLabel.text = [NSString stringWithFormat:@"Connection warning: %@", error.localizedDescription ?: @"unreachable"];
             return;
         }
@@ -626,7 +691,14 @@
             weakSelf.schedules = nextScheds;
             [weakSelf layoutControls];
         }
-    }];
+    };
+    if (self.host.otgMode) {
+        [DWDeckClient getJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/overview"]
+                  bearerToken:[self authToken]
+                   completion:handleInfo];
+    } else {
+        [DWDeckClient getRemoteInfo:self.host.baseUrl completion:handleInfo];
+    }
 }
 
 - (NSDictionary *)buildPayloadDict {
@@ -664,10 +736,22 @@
 - (void)onRecordNow {
     [self.view endEditing:YES];
     [self showNotice:@"Starting recording..."];
-    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:[self buildPayloadDict] options:0 error:nil];
+    NSDictionary *payload = [self buildPayloadDict];
+    __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/job/start"]
+                          body:payload
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Recording started!"];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
     NSString *inner = [NSString stringWithFormat:@"<PayloadJson>%@</PayloadJson>", [DWDeckClient escapeXml:jsonStr]];
-    __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"StartRecording" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Recording started!"];
@@ -677,9 +761,21 @@
 
 - (void)onFormatNow {
     [self.view endEditing:YES];
-    [self showNotice:[NSString stringWithFormat:@"Formatting %@...", self.driveField.text ?: @""]];
-    NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive><FormatMode>quick</FormatMode>", [DWDeckClient escapeXml:self.driveField.text]];
+    NSString *drv = self.driveField.text ?: @"";
+    [self showNotice:[NSString stringWithFormat:@"Formatting %@...", drv]];
     __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/disc/format"]
+                          body:@{ @"drive": drv, @"formatMode": @"quick" }
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Disc formatted!"];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
+    NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive><FormatMode>quick</FormatMode>", [DWDeckClient escapeXml:drv]];
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"FormatDisc" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Disc formatted!"];
@@ -690,6 +786,17 @@
 - (void)onStopAuthor {
     [self showNotice:@"Stopping recording & authoring DVD..."];
     __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/job/stop"]
+                          body:@{}
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Authoring DVD-Video..."];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"StopRecording" innerXml:@"" completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Authoring DVD-Video..."];
@@ -700,6 +807,17 @@
 - (void)onAbort {
     [self showNotice:@"Aborting job..."];
     __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/job/abort"]
+                          body:@{}
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Abort signal sent."];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"AbortRecording" innerXml:@"" completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Abort signal sent."];
@@ -708,9 +826,21 @@
 }
 
 - (void)onEject {
-    [self showNotice:[NSString stringWithFormat:@"Ejecting %@...", self.driveField.text ?: @""]];
-    NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive>", [DWDeckClient escapeXml:self.driveField.text]];
+    NSString *drv = self.driveField.text ?: @"";
+    [self showNotice:[NSString stringWithFormat:@"Ejecting %@...", drv]];
     __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/disc/eject"]
+                          body:@{ @"drive": drv }
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Disc tray ejected."];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
+    NSString *inner = [NSString stringWithFormat:@"<Drive>%@</Drive>", [DWDeckClient escapeXml:drv]];
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"EjectDisc" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Disc tray ejected."];
@@ -726,10 +856,21 @@
         @"delayMinutes": @(delayMins),
         @"payload": [self buildPayloadDict]
     };
+    __weak typeof(self) weakSelf = self;
+    if (self.host.otgMode) {
+        [DWDeckClient postJson:[self.host.baseUrl stringByAppendingString:@"/api/otg/schedule"]
+                          body:schedObj
+                   bearerToken:[self authToken]
+                    completion:^(NSDictionary *json, NSError *error) {
+            if (error) [weakSelf showError:error.localizedDescription];
+            else [weakSelf showNotice:@"Scheduled recording queued."];
+            [weakSelf refreshInfo];
+        }];
+        return;
+    }
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:schedObj options:0 error:nil];
     NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
     NSString *inner = [NSString stringWithFormat:@"<ScheduleJson>%@</ScheduleJson>", [DWDeckClient escapeXml:jsonStr]];
-    __weak typeof(self) weakSelf = self;
     [DWDeckClient sendSoapAction:self.host.baseUrl action:@"ScheduleRecording" innerXml:inner completion:^(NSError *error) {
         if (error) [weakSelf showError:error.localizedDescription];
         else [weakSelf showNotice:@"Scheduled recording queued."];
@@ -738,7 +879,8 @@
 }
 
 - (void)onOpenBrowser {
-    NSURL *url = [NSURL URLWithString:[self.host.baseUrl stringByAppendingString:@"/remote"]];
+    NSString *path = self.host.otgMode ? @"/otg" : @"/remote";
+    NSURL *url = [NSURL URLWithString:[self.host.baseUrl stringByAppendingString:path]];
     UIApplication *app = [UIApplication sharedApplication];
     if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
         [app openURL:url options:@{} completionHandler:nil];

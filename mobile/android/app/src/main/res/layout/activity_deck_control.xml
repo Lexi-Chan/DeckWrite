@@ -55,6 +55,18 @@
                     android:textStyle="bold" />
 
                 <Button
+                    android:id="@+id/btnWakeFeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="6dp"
+                    android:background="#1E3A8A"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:text="Wake Feed"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
                     android:id="@+id/btnToggleAudio"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

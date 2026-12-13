@@ -1273,6 +1273,13 @@ export class DvdRecorderEngine extends EventEmitter {
         }
         this.v4l2MjpegDecoderProc = null;
       }
+      if (
+        this.previewAutoStartedForRemote &&
+        !this.isRemotePreviewRequested() &&
+        !this.isRemoteAudioRequested()
+      ) {
+        this.stopStandbyV4l2Preview();
+      }
       this.emit('remote-viewer-change', this.isRemotePreviewRequested());
     };
   }
@@ -1573,6 +1580,13 @@ export class DvdRecorderEngine extends EventEmitter {
         // ignore
       }
       this.v4l2AudioDecoderProc = null;
+    }
+    if (
+      this.previewAutoStartedForRemote &&
+      !this.isRemotePreviewRequested() &&
+      !this.isRemoteAudioRequested()
+    ) {
+      this.stopStandbyV4l2Preview();
     }
   }
 

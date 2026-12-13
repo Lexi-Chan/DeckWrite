@@ -101,6 +101,7 @@ public class DeckControlActivity extends Activity {
         TextView txtHostHeader = (TextView) findViewById(R.id.txtHostHeader);
         txtDeckStatus = (TextView) findViewById(R.id.txtDeckStatus);
         mjpegView = (MjpegStreamView) findViewById(R.id.mjpegView);
+        Button btnWakeFeed = (Button) findViewById(R.id.btnWakeFeed);
         btnTogglePreview = (Button) findViewById(R.id.btnTogglePreview);
         btnToggleAudio = (Button) findViewById(R.id.btnToggleAudio);
         btnRecordNow = (Button) findViewById(R.id.btnRecordNow);
@@ -123,6 +124,9 @@ public class DeckControlActivity extends Activity {
         layoutSchedulesList = (LinearLayout) findViewById(R.id.layoutSchedulesList);
 
         txtHostHeader.setText(host.friendlyName + " (" + host.baseUrl + ")");
+        if (host.isOtgMode) {
+            btnOpenLegacyBrowser.setText("Open OTG Web App (/otg)");
+        }
 
         ArrayAdapter<String> engAdapter = new ArrayAdapter<String>(
             this,
@@ -155,13 +159,58 @@ public class DeckControlActivity extends Activity {
 
         rebuildDeviceSpinners(true);
 
+        btnWakeFeed.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runBackgroundAction("Waking capture input...", new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            JSONObject body = new JSONObject();
+                            int vPos = spnVideoDevice.getSelectedItemPosition();
+                            int aPos = spnAudioDevice.getSelectedItemPosition();
+                            if (spnCaptureEngine.getSelectedItemPosition() == 0 && vPos >= 0 && vPos < activeVideoChoices.size()) {
+                                body.put("videoDevice", activeVideoChoices.get(vPos).id);
+                            }
+                            if (spnCaptureEngine.getSelectedItemPosition() == 0 && aPos >= 0 && aPos < activeAudioChoices.size()) {
+                                DeviceChoice ac = activeAudioChoices.get(aPos);
+                                if (!ac.id.isEmpty()) {
+                                    body.put("audioDevice", ac.id);
+                                    body.put("audioBackend", ac.backend);
+                                }
+                            }
+                            if (host.isOtgMode) {
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/preview/start", body, host.otgToken);
+                            } else {
+                                DeckApiClient.postJson(host.baseUrl + "/api/preview/v4l2/start", body);
+                            }
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (previewPlaying) {
+                                        mjpegView.startStream(getPreviewMjpegUrl(), getAuthToken());
+                                    }
+                                    if (audioPlaying) {
+                                        audioPlayer.start(getPreviewPcmUrl(), getAuthToken());
+                                    }
+                                }
+                            });
+                            showToast("Capture feed awakened.");
+                        } catch (Exception e) {
+                            showToast("Wake failed: " + e.getMessage());
+                        }
+                    }
+                });
+            }
+        });
+
         btnToggleAudio.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 audioPlaying = !audioPlaying;
                 updateAudioButtonState();
                 if (audioPlaying) {
-                    audioPlayer.start(host.baseUrl + "/api/remote/preview.pcm");
+                    audioPlayer.start(getPreviewPcmUrl(), getAuthToken());
                 } else {
                     audioPlayer.stop();
                 }
@@ -174,7 +223,7 @@ public class DeckControlActivity extends Activity {
                 previewPlaying = !previewPlaying;
                 if (previewPlaying) {
                     btnTogglePreview.setText("Pause Video");
-                    mjpegView.startStream(host.baseUrl + "/api/remote/preview.mjpeg");
+                    mjpegView.startStream(getPreviewMjpegUrl(), getAuthToken());
                 } else {
                     btnTogglePreview.setText("Resume Video");
                     mjpegView.stopStream();
@@ -190,11 +239,15 @@ public class DeckControlActivity extends Activity {
                     public void run() {
                         try {
                             JSONObject payload = buildJobPayload();
-                            DeckApiClient.sendSoapAction(
-                                host.baseUrl,
-                                "StartRecording",
-                                "<PayloadJson>" + DeckApiClient.escapeXml(payload.toString()) + "</PayloadJson>"
-                            );
+                            if (host.isOtgMode) {
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/job/start", payload, host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(
+                                    host.baseUrl,
+                                    "StartRecording",
+                                    "<PayloadJson>" + DeckApiClient.escapeXml(payload.toString()) + "</PayloadJson>"
+                                );
+                            }
                             showToast("Recording job started.");
                         } catch (Exception e) {
                             showToast("Start error: " + e.getMessage());
@@ -212,11 +265,18 @@ public class DeckControlActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            DeckApiClient.sendSoapAction(
-                                host.baseUrl,
-                                "FormatDisc",
-                                "<Drive>" + DeckApiClient.escapeXml(drv) + "</Drive><FormatMode>quick</FormatMode>"
-                            );
+                            if (host.isOtgMode) {
+                                JSONObject req = new JSONObject();
+                                req.put("drive", drv);
+                                req.put("formatMode", "quick");
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/disc/format", req, host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(
+                                    host.baseUrl,
+                                    "FormatDisc",
+                                    "<Drive>" + DeckApiClient.escapeXml(drv) + "</Drive><FormatMode>quick</FormatMode>"
+                                );
+                            }
                             showToast("Disc formatted — next start runs Record & Burn directly.");
                         } catch (Exception e) {
                             showToast("Format error: " + e.getMessage());
@@ -233,7 +293,11 @@ public class DeckControlActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            DeckApiClient.sendSoapAction(host.baseUrl, "StopRecording", "");
+                            if (host.isOtgMode) {
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/job/stop", new JSONObject(), host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(host.baseUrl, "StopRecording", "");
+                            }
                             showToast("Stopping recording & authoring DVD...");
                         } catch (Exception e) {
                             showToast("Stop error: " + e.getMessage());
@@ -250,7 +314,11 @@ public class DeckControlActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            DeckApiClient.sendSoapAction(host.baseUrl, "AbortRecording", "");
+                            if (host.isOtgMode) {
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/job/abort", new JSONObject(), host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(host.baseUrl, "AbortRecording", "");
+                            }
                             showToast("Abort signal sent.");
                         } catch (Exception e) {
                             showToast("Abort error: " + e.getMessage());
@@ -268,11 +336,17 @@ public class DeckControlActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            DeckApiClient.sendSoapAction(
-                                host.baseUrl,
-                                "EjectDisc",
-                                "<Drive>" + DeckApiClient.escapeXml(drv) + "</Drive>"
-                            );
+                            if (host.isOtgMode) {
+                                JSONObject req = new JSONObject();
+                                req.put("drive", drv);
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/disc/eject", req, host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(
+                                    host.baseUrl,
+                                    "EjectDisc",
+                                    "<Drive>" + DeckApiClient.escapeXml(drv) + "</Drive>"
+                                );
+                            }
                             showToast("Ejected disc tray for " + drv);
                         } catch (Exception e) {
                             showToast("Eject error: " + e.getMessage());
@@ -285,7 +359,8 @@ public class DeckControlActivity extends Activity {
         btnOpenLegacyBrowser.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(host.baseUrl + "/remote"));
+                String path = host.isOtgMode ? "/otg" : "/remote";
+                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(host.baseUrl + path));
                 startActivity(browserIntent);
             }
         });
@@ -308,11 +383,15 @@ public class DeckControlActivity extends Activity {
                             JSONObject req = new JSONObject();
                             req.put("delayMinutes", delayMins);
                             req.put("payload", payload);
-                            DeckApiClient.sendSoapAction(
-                                host.baseUrl,
-                                "ScheduleRecording",
-                                "<ScheduleJson>" + DeckApiClient.escapeXml(req.toString()) + "</ScheduleJson>"
-                            );
+                            if (host.isOtgMode) {
+                                DeckApiClient.postJson(host.baseUrl + "/api/otg/schedule", req, host.otgToken);
+                            } else {
+                                DeckApiClient.sendSoapAction(
+                                    host.baseUrl,
+                                    "ScheduleRecording",
+                                    "<ScheduleJson>" + DeckApiClient.escapeXml(req.toString()) + "</ScheduleJson>"
+                                );
+                            }
                             showToast("Scheduled recording queued.");
                         } catch (Exception e) {
                             showToast("Schedule error: " + e.getMessage());
@@ -321,6 +400,22 @@ public class DeckControlActivity extends Activity {
                 });
             }
         });
+    }
+
+    private String getAuthToken() {
+        return host.isOtgMode ? host.otgToken : null;
+    }
+
+    private String getPreviewMjpegUrl() {
+        return host.isOtgMode
+            ? host.baseUrl + "/api/otg/preview.mjpeg?fps=12"
+            : host.baseUrl + "/api/remote/preview.mjpeg";
+    }
+
+    private String getPreviewPcmUrl() {
+        return host.isOtgMode
+            ? host.baseUrl + "/api/otg/preview.pcm"
+            : host.baseUrl + "/api/remote/preview.pcm";
     }
 
     private void updateAudioButtonState() {
@@ -334,11 +429,11 @@ public class DeckControlActivity extends Activity {
         pollActive = true;
         mainHandler.post(pollTask);
         if (previewPlaying) {
-            mjpegView.startStream(host.baseUrl + "/api/remote/preview.mjpeg");
+            mjpegView.startStream(getPreviewMjpegUrl(), getAuthToken());
         }
         updateAudioButtonState();
         if (audioPlaying) {
-            audioPlayer.start(host.baseUrl + "/api/remote/preview.pcm");
+            audioPlayer.start(getPreviewPcmUrl(), getAuthToken());
         }
     }
 
@@ -367,7 +462,9 @@ public class DeckControlActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    final JSONObject info = DeckApiClient.getRemoteInfo(host.baseUrl);
+                    final JSONObject info = host.isOtgMode
+                        ? DeckApiClient.getJson(host.baseUrl + "/api/otg/overview", host.otgToken)
+                        : DeckApiClient.getRemoteInfo(host.baseUrl);
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -378,7 +475,17 @@ public class DeckControlActivity extends Activity {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            txtDeckStatus.setText("Connection warning: " + e.getMessage());
+                            String msg = e.getMessage() != null ? e.getMessage() : "Connection error";
+                            if (host.isOtgMode && msg.contains("401")) {
+                                pollActive = false;
+                                mainHandler.removeCallbacks(pollTask);
+                                mjpegView.stopStream();
+                                audioPlayer.stop();
+                                txtDeckStatus.setText("OTG session expired. Return and reconnect with your passcode.");
+                                showToast("OTG session expired — please sign in again.");
+                                return;
+                            }
+                            txtDeckStatus.setText("Connection warning: " + msg);
                         }
                     });
                 }
@@ -655,7 +762,10 @@ public class DeckControlActivity extends Activity {
                             @Override
                             public void run() {
                                 try {
-                                    DeckApiClient.postJson(host.baseUrl + "/api/schedule/" + Uri.encode(id) + "/cancel", new JSONObject());
+                                    String cancelPath = host.isOtgMode
+                                        ? "/api/otg/schedule/" + Uri.encode(id) + "/cancel"
+                                        : "/api/schedule/" + Uri.encode(id) + "/cancel";
+                                    DeckApiClient.postJson(host.baseUrl + cancelPath, new JSONObject(), getAuthToken());
                                 } catch (Exception e) {
                                     showToast("Cancel failed: " + e.getMessage());
                                 }

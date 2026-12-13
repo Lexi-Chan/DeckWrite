@@ -1,10 +1,12 @@
 #import "DWDeckClient.h"
+#import "DWHost.h"
 #import <dlfcn.h>
 #import <objc/message.h>
 @import AudioToolbox;
 
 @interface DWMjpegStreamer () <NSURLSessionDataDelegate>
 @property (nonatomic, copy) NSString *urlString;
+@property (nonatomic, copy) NSString *bearerToken;
 @property (nonatomic, copy) DWFrameCallback onFrame;
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSURLSessionDataTask *task;
@@ -15,8 +17,15 @@
 @implementation DWMjpegStreamer
 
 - (void)startWithUrlString:(NSString *)urlString onFrame:(DWFrameCallback)onFrame {
+    [self startWithUrlString:urlString bearerToken:nil onFrame:onFrame];
+}
+
+- (void)startWithUrlString:(NSString *)urlString
+               bearerToken:(NSString *)bearerToken
+                   onFrame:(DWFrameCallback)onFrame {
     [self stop];
     self.urlString = urlString;
+    self.bearerToken = bearerToken;
     self.onFrame = onFrame;
     self.active = YES;
     self.buffer = [NSMutableData data];
@@ -31,8 +40,15 @@
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     cfg.timeoutIntervalForRequest = 10.0;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    req.timeoutInterval = 10.0;
+    if (self.bearerToken.length > 0) {
+        [req setValue:[NSString stringWithFormat:@"Bearer %@", self.bearerToken]
+            forHTTPHeaderField:@"Authorization"];
+    }
     self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
-    self.task = [self.session dataTaskWithURL:url];
+    self.task = [self.session dataTaskWithRequest:req];
     [self.task resume];
 }
 
@@ -114,6 +130,7 @@ static const int DWPcmBufferCount = 6;
     AudioQueueRef _queue;
 }
 @property (nonatomic, copy) NSString *urlString;
+@property (nonatomic, copy) NSString *bearerToken;
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSURLSessionDataTask *task;
 @property (nonatomic, strong) NSMutableData *pcmBuffer;
@@ -171,10 +188,15 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
 }
 
 - (void)startWithUrlString:(NSString *)urlString {
+    [self startWithUrlString:urlString bearerToken:nil];
+}
+
+- (void)startWithUrlString:(NSString *)urlString bearerToken:(NSString *)bearerToken {
     [self stop];
     if (!urlString || urlString.length == 0) return;
 
     self.urlString = urlString;
+    self.bearerToken = bearerToken;
     self.active = YES;
     self.queueStarted = NO;
 
@@ -221,8 +243,15 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     cfg.timeoutIntervalForRequest = 10.0;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    req.timeoutInterval = 10.0;
+    if (self.bearerToken.length > 0) {
+        [req setValue:[NSString stringWithFormat:@"Bearer %@", self.bearerToken]
+            forHTTPHeaderField:@"Authorization"];
+    }
     self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
-    self.task = [self.session dataTaskWithURL:url];
+    self.task = [self.session dataTaskWithRequest:req];
     [self.task resume];
 }
 
@@ -319,22 +348,58 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
 @implementation DWDeckClient
 
 + (void)getRemoteInfo:(NSString *)baseUrl completion:(DWJsonCompletion)completion {
-    NSURL *url = [NSURL URLWithString:[baseUrl stringByAppendingString:@"/api/remote/info"]];
-    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-    cfg.timeoutIntervalForRequest = 4.0;
-    NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+    [self getJson:[baseUrl stringByAppendingString:@"/api/remote/info"] bearerToken:nil completion:completion];
+}
 
-    NSURLSessionDataTask *task = [sess dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
++ (void)getJson:(NSString *)urlString
+    bearerToken:(NSString *)bearerToken
+     completion:(DWJsonCompletion)completion {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        if (completion) {
+            NSError *badUrl = [NSError errorWithDomain:@"DeckWriteHTTP" code:400 userInfo:@{ NSLocalizedDescriptionKey: @"Invalid URL" }];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, badUrl); });
+        }
+        return;
+    }
+
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 8.0;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.timeoutInterval = 8.0;
+    if (bearerToken.length > 0) {
+        [req setValue:[NSString stringWithFormat:@"Bearer %@", bearerToken]
+            forHTTPHeaderField:@"Authorization"];
+    }
+
+    NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+    NSURLSessionDataTask *task = [sess dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         [sess finishTasksAndInvalidate];
         if (error) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, error); });
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, error); });
             return;
         }
         NSError *jsonErr = nil;
-        NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            completion([dict isKindOfClass:[NSDictionary class]] ? dict : nil, jsonErr);
-        });
+        NSDictionary *dict = nil;
+        if (data && data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+            if ([parsed isKindOfClass:[NSDictionary class]]) {
+                dict = (NSDictionary *)parsed;
+            }
+        }
+        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 200;
+        NSError *outErr = nil;
+        if (status >= 400) {
+            NSString *msg = (dict && [dict[@"error"] isKindOfClass:[NSString class]])
+                ? dict[@"error"]
+                : [NSString stringWithFormat:@"HTTP %ld", (long)status];
+            outErr = [NSError errorWithDomain:@"DeckWriteHTTP" code:status userInfo:@{ NSLocalizedDescriptionKey: msg }];
+        } else if (!dict) {
+            outErr = jsonErr ?: [NSError errorWithDomain:@"DeckWriteHTTP" code:500 userInfo:@{ NSLocalizedDescriptionKey: @"Unexpected non-JSON server response" }];
+        }
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(dict, outErr); });
+        }
     }];
     [task resume];
 }
@@ -392,12 +457,31 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
 }
 
 + (void)postJson:(NSString *)urlString body:(NSDictionary *)body completion:(DWJsonCompletion)completion {
+    [self postJson:urlString body:body bearerToken:nil completion:completion];
+}
+
++ (void)postJson:(NSString *)urlString
+            body:(NSDictionary *)body
+     bearerToken:(NSString *)bearerToken
+      completion:(DWJsonCompletion)completion {
     NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        if (completion) {
+            NSError *badUrl = [NSError errorWithDomain:@"DeckWriteHTTP" code:400 userInfo:@{ NSLocalizedDescriptionKey: @"Invalid URL" }];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, badUrl); });
+        }
+        return;
+    }
+
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     req.HTTPMethod = @"POST";
-    req.timeoutInterval = 15.0;
+    req.timeoutInterval = 35.0;
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:(body ?: @{}) options:0 error:nil];
     [req setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
+    if (bearerToken.length > 0) {
+        [req setValue:[NSString stringWithFormat:@"Bearer %@", bearerToken]
+            forHTTPHeaderField:@"Authorization"];
+    }
 
     NSURLSession *sess = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]];
     NSURLSessionDataTask *task = [sess dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -406,16 +490,156 @@ static void DWAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, Aud
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, error); });
             return;
         }
-        NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSDictionary *dict = nil;
+        if (data && data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) {
+                dict = (NSDictionary *)parsed;
+            }
+        }
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 200;
         NSError *outErr = nil;
         if (status >= 400) {
-            NSString *msg = [dict[@"error"] isKindOfClass:[NSString class]] ? dict[@"error"] : [NSString stringWithFormat:@"HTTP %ld", (long)status];
+            NSString *msg = (dict && [dict[@"error"] isKindOfClass:[NSString class]])
+                ? dict[@"error"]
+                : [NSString stringWithFormat:@"HTTP %ld", (long)status];
             outErr = [NSError errorWithDomain:@"DeckWriteHTTP" code:status userInfo:@{ NSLocalizedDescriptionKey: msg }];
         }
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(dict, outErr); });
     }];
     [task resume];
+}
+
++ (NSString *)extractPairCode:(NSString *)rawInput {
+    if (!rawInput) return nil;
+    NSRange pairRange = [rawInput rangeOfString:@"pair=" options:NSCaseInsensitiveSearch];
+    if (pairRange.location == NSNotFound) return nil;
+    NSString *tail = [rawInput substringFromIndex:(pairRange.location + pairRange.length)];
+    NSRange ampRange = [tail rangeOfString:@"&"];
+    if (ampRange.location != NSNotFound) {
+        tail = [tail substringToIndex:ampRange.location];
+    }
+    NSRange hashRange = [tail rangeOfString:@"#"];
+    if (hashRange.location != NSNotFound) {
+        tail = [tail substringToIndex:hashRange.location];
+    }
+    NSString *trimmed = [tail stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return trimmed.length > 0 ? trimmed : nil;
+}
+
++ (NSString *)normalizeOtgBaseUrl:(NSString *)rawInput {
+    NSString *s = [rawInput ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (s.length == 0) return @"";
+
+    NSRange hashRange = [s rangeOfString:@"#"];
+    if (hashRange.location != NSNotFound) {
+        s = [s substringToIndex:hashRange.location];
+    }
+    NSRange qRange = [s rangeOfString:@"?"];
+    if (qRange.location != NSNotFound) {
+        s = [s substringToIndex:qRange.location];
+    }
+    if (![s hasPrefix:@"http://"] && ![s hasPrefix:@"https://"]) {
+        if ([s hasPrefix:@"192.168."] || [s hasPrefix:@"10."] || [s hasPrefix:@"127."] || [s hasPrefix:@"localhost"]) {
+            s = [@"http://" stringByAppendingString:s];
+        } else {
+            s = [@"https://" stringByAppendingString:s];
+        }
+    }
+    if ([s hasSuffix:@"/otg/"]) {
+        s = [s substringToIndex:s.length - 5];
+    } else if ([s hasSuffix:@"/otg"]) {
+        s = [s substringToIndex:s.length - 4];
+    }
+    while ([s hasSuffix:@"/"]) {
+        s = [s substringToIndex:s.length - 1];
+    }
+    return s;
+}
+
++ (void)fetchOtgHostForBaseUrl:(NSString *)baseUrl
+                         token:(NSString *)token
+                    completion:(DWHostCompletion)completion {
+    if (!token || token.length == 0) {
+        NSError *err = [NSError errorWithDomain:@"DeckWriteOTG" code:401 userInfo:@{ NSLocalizedDescriptionKey: @"Server did not return an OTG session token." }];
+        completion(nil, err);
+        return;
+    }
+    [self getJson:[baseUrl stringByAppendingString:@"/api/otg/overview"] bearerToken:token completion:^(NSDictionary *json, NSError *error) {
+        if (error || !json) {
+            completion(nil, error);
+            return;
+        }
+        NSDictionary *caps = [json[@"capabilities"] isKindOfClass:[NSDictionary class]] ? json[@"capabilities"] : nil;
+        NSDictionary *otg = [json[@"otg"] isKindOfClass:[NSDictionary class]] ? json[@"otg"] : nil;
+        NSString *hostname = [caps[@"hostname"] isKindOfClass:[NSString class]] ? caps[@"hostname"] : ([otg[@"hostname"] isKindOfClass:[NSString class]] ? otg[@"hostname"] : @"DeckWrite");
+        NSString *hostOs = [caps[@"hostOs"] isKindOfClass:[NSString class]] ? caps[@"hostOs"] : ([otg[@"hostOs"] isKindOfClass:[NSString class]] ? otg[@"hostOs"] : @"linux");
+
+        DWHost *host = [[DWHost alloc] init];
+        host.baseUrl = baseUrl;
+        host.hostname = hostname;
+        host.hostOs = hostOs;
+        host.friendlyName = [NSString stringWithFormat:@"%@ (OTG)", hostname];
+        host.udn = [@"otg:" stringByAppendingString:baseUrl];
+        host.discoverySource = @"OTG Anywhere";
+        host.otgMode = YES;
+        host.otgToken = token;
+        completion(host, nil);
+    }];
+}
+
++ (void)connectOtgWithUrlInput:(NSString *)rawUrlInput
+                      passcode:(NSString *)passcode
+                    completion:(DWHostCompletion)completion {
+    NSString *baseUrl = [self normalizeOtgBaseUrl:rawUrlInput];
+    if (baseUrl.length == 0) {
+        NSError *err = [NSError errorWithDomain:@"DeckWriteOTG" code:400 userInfo:@{ NSLocalizedDescriptionKey: @"Enter your DeckWrite OTG URL or pairing link first." }];
+        completion(nil, err);
+        return;
+    }
+
+    NSString *pairCode = [self extractPairCode:rawUrlInput];
+    if (pairCode.length > 0) {
+        [self postJson:[baseUrl stringByAppendingString:@"/api/otg/pair"]
+                  body:@{ @"code": pairCode }
+           bearerToken:nil
+            completion:^(NSDictionary *json, NSError *error) {
+            if (error || !json) {
+                completion(nil, error);
+                return;
+            }
+            NSString *token = [json[@"token"] isKindOfClass:[NSString class]] ? json[@"token"] : @"";
+            [self fetchOtgHostForBaseUrl:baseUrl token:token completion:completion];
+        }];
+        return;
+    }
+
+    NSString *trimmedPass = [(passcode ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmedPass.length < 6) {
+        NSError *err = [NSError errorWithDomain:@"DeckWriteOTG" code:400 userInfo:@{ NSLocalizedDescriptionKey: @"Enter your OTG passcode (6+ characters) or paste a Phone QR link." }];
+        completion(nil, err);
+        return;
+    }
+
+    [self getJson:[baseUrl stringByAppendingString:@"/api/otg/status"] bearerToken:nil completion:^(NSDictionary *statusJson, NSError *statusErr) {
+        if (statusErr || !statusJson) {
+            completion(nil, statusErr);
+            return;
+        }
+        NSString *authMode = [statusJson[@"authMode"] isKindOfClass:[NSString class]] ? statusJson[@"authMode"] : @"claimed";
+        NSString *endpoint = [authMode isEqualToString:@"unclaimed"] ? @"/api/otg/claim" : @"/api/otg/login";
+        [self postJson:[baseUrl stringByAppendingString:endpoint]
+                  body:@{ @"passcode": trimmedPass }
+           bearerToken:nil
+            completion:^(NSDictionary *authJson, NSError *authErr) {
+            if (authErr || !authJson) {
+                completion(nil, authErr);
+                return;
+            }
+            NSString *token = [authJson[@"token"] isKindOfClass:[NSString class]] ? authJson[@"token"] : @"";
+            [self fetchOtgHostForBaseUrl:baseUrl token:token completion:completion];
+        }];
+    }];
 }
 
 + (NSString *)escapeXml:(NSString *)str {

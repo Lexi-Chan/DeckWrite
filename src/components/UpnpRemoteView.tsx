@@ -62,6 +62,17 @@ function defaultLocalDatetimeValue(): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+async function parseJsonSafe<T>(
+  res: Response
+): Promise<{ data?: T; text: string }> {
+  const text = await res.text();
+  try {
+    return { data: JSON.parse(text) as T, text };
+  } catch {
+    return { text };
+  }
+}
+
 export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   schedules,
   capabilities,
@@ -133,18 +144,24 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
         fetch('/api/package/roku/info'),
       ]);
       if (uRes.ok) {
-        const u = (await uRes.json()) as UpnpStatus;
-        setUpnp(u);
-        setFriendlyName((prev) => prev || u.friendlyName);
+        const parsed = await parseJsonSafe<UpnpStatus>(uRes);
+        if (parsed.data) {
+          const u = parsed.data;
+          setUpnp(u);
+          setFriendlyName((prev) => prev || u.friendlyName);
+        }
       }
       if (aRes.ok) {
-        setAndroidInfo((await aRes.json()) as PackageInfo);
+        const parsed = await parseJsonSafe<PackageInfo>(aRes);
+        if (parsed.data) setAndroidInfo(parsed.data);
       }
       if (iRes.ok) {
-        setIosInfo((await iRes.json()) as PackageInfo);
+        const parsed = await parseJsonSafe<PackageInfo>(iRes);
+        if (parsed.data) setIosInfo(parsed.data);
       }
       if (rRes.ok) {
-        setRokuInfo((await rRes.json()) as PackageInfo);
+        const parsed = await parseJsonSafe<PackageInfo>(rRes);
+        if (parsed.data) setRokuInfo(parsed.data);
       }
     } catch {
       // ignore transient poll error
@@ -168,8 +185,8 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
         body: JSON.stringify({ enabled, friendlyName }),
       });
       if (res.ok) {
-        const u = (await res.json()) as UpnpStatus;
-        setUpnp(u);
+        const parsed = await parseJsonSafe<UpnpStatus>(res);
+        if (parsed.data) setUpnp(parsed.data);
       }
     } finally {
       setSavingUpnp(false);
@@ -185,8 +202,8 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
         body: JSON.stringify({ friendlyName }),
       });
       if (res.ok) {
-        const u = (await res.json()) as UpnpStatus;
-        setUpnp(u);
+        const parsed = await parseJsonSafe<UpnpStatus>(res);
+        if (parsed.data) setUpnp(parsed.data);
       }
     } finally {
       setSavingUpnp(false);
@@ -256,13 +273,16 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
           },
         }),
       });
-      const data = await res.json();
+      const parsed = await parseJsonSafe<{ error?: string }>(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Unable to schedule recording.');
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to schedule recording.');
       }
       const listRes = await fetch('/api/schedule');
       if (listRes.ok) {
-        onSchedulesUpdated((await listRes.json()) as ScheduledRecording[]);
+        const listParsed = await parseJsonSafe<ScheduledRecording[]>(listRes);
+        if (Array.isArray(listParsed.data)) {
+          onSchedulesUpdated(listParsed.data);
+        }
       }
     } catch (err) {
       setSchedError(
@@ -274,14 +294,18 @@ export const UpnpRemoteView: React.FC<UpnpRemoteViewProps> = ({
   };
 
   const handleCancelSchedule = async (id: string) => {
-    const res = await fetch(`/api/schedule/${encodeURIComponent(id)}/cancel`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { schedules?: ScheduledRecording[] };
-      if (Array.isArray(data.schedules)) {
-        onSchedulesUpdated(data.schedules);
+    try {
+      const res = await fetch(`/api/schedule/${encodeURIComponent(id)}/cancel`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const parsed = await parseJsonSafe<{ schedules?: ScheduledRecording[] }>(res);
+        if (Array.isArray(parsed.data?.schedules)) {
+          onSchedulesUpdated(parsed.data.schedules);
+        }
       }
+    } catch {
+      // ignore transient error
     }
   };
 

@@ -6,10 +6,9 @@ import android.media.AudioTrack;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 
 /**
- * Low-overhead PCM stream player for /api/remote/preview.pcm (22050 Hz, mono, 16-bit LE).
+ * Low-overhead PCM stream player for /api/remote/preview.pcm and /api/otg/preview.pcm (22050 Hz, mono, 16-bit LE).
  * Uses AudioManager.STREAM_MUSIC AudioTrack constructor for full compatibility from Android 4.4 (API 19) to API 35+.
  */
 public class RemoteAudioPlayer {
@@ -24,6 +23,7 @@ public class RemoteAudioPlayer {
     private Thread worker;
     private volatile HttpURLConnection currentConn;
     private String streamUrl;
+    private volatile String bearerToken;
     private volatile ErrorListener errorListener;
 
     public void setErrorListener(ErrorListener listener) {
@@ -31,12 +31,18 @@ public class RemoteAudioPlayer {
     }
 
     public synchronized void start(String url) {
-        if (running && url != null && url.equals(streamUrl)) {
+        start(url, null);
+    }
+
+    public synchronized void start(String url, String token) {
+        boolean sameToken = (token == null && bearerToken == null) || (token != null && token.equals(bearerToken));
+        if (running && url != null && url.equals(streamUrl) && sameToken) {
             return;
         }
         stop();
         if (url == null || url.isEmpty()) return;
         streamUrl = url;
+        bearerToken = token;
         running = true;
         worker = new Thread(new Runnable() {
             @Override
@@ -77,11 +83,7 @@ public class RemoteAudioPlayer {
             HttpURLConnection conn = null;
             AudioTrack track = null;
             try {
-                URL u = new URL(streamUrl);
-                conn = (HttpURLConnection) u.openConnection();
-                conn.setConnectTimeout(4000);
-                conn.setReadTimeout(10000);
-                conn.setUseCaches(false);
+                conn = DeckApiClient.openConnection(streamUrl, bearerToken, 5000, 12000);
                 conn.connect();
                 currentConn = conn;
 

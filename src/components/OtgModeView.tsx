@@ -51,6 +51,8 @@ export interface OtgStatusResponse {
   customPublicUrl?: string | null;
   activeUrl?: string | null;
   authenticated?: boolean;
+  trustedLocalHost?: boolean;
+  originAlreadyPublicHttps?: boolean;
 }
 
 interface OtgOverviewResponse {
@@ -83,6 +85,8 @@ interface OtgOverviewResponse {
 interface OtgModeViewProps {
   standalone: boolean;
   onExitStandalone?: () => void;
+  otgToken?: string | null;
+  onOtgTokenChange?: (token: string | null) => void;
   defaultDrive: string;
   defaultTvStandard: TvStandard;
   defaultQualityMode: QualityMode;
@@ -118,56 +122,15 @@ async function parseResponseJson<T>(
     const data = JSON.parse(text) as T;
     return { ok: res.ok, status: res.status, data, text };
   } catch {
-    const looksLikeHtml =
-      /<!doctype\s+html|<html[\s>]|Cannot\s+(GET|POST|PUT|DELETE|OPTIONS)\s/i.test(text);
-    return {
-      ok: res.ok,
-      status: res.status,
-      text: looksLikeHtml
-        ? `The configured address did not return the DeckWrite OTG API (HTTP ${res.status}). Set “DeckWrite server address” to the HTTPS URL of the computer running DeckWrite, not the Google Sites page.`
-        : text,
-    };
+    return { ok: res.ok, status: res.status, text };
   }
-}
-
-function normalizeOtgApiOrigin(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return window.location.origin;
-  const parsed = new URL(trimmed, window.location.origin);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('DeckWrite server address must use http:// or https://.');
-  }
-  return parsed.origin;
-}
-
-function getInitialOtgApiOrigin(): string {
-  const params = new URLSearchParams(window.location.search);
-  const queryOrigin = params.get('api');
-  if (queryOrigin) {
-    try {
-      const normalized = normalizeOtgApiOrigin(queryOrigin);
-      window.localStorage.setItem('deckwrite.otg.apiOrigin', normalized);
-      return normalized;
-    } catch {
-      // Ignore an invalid query override and fall back to the saved origin.
-    }
-  }
-  try {
-    return normalizeOtgApiOrigin(
-      window.localStorage.getItem('deckwrite.otg.apiOrigin') || ''
-    );
-  } catch {
-    return window.location.origin;
-  }
-}
-
-function buildOtgApiUrl(path: string, origin: string): string {
-  return new URL(path, `${normalizeOtgApiOrigin(origin)}/`).toString();
 }
 
 export const OtgModeView: React.FC<OtgModeViewProps> = ({
   standalone,
   onExitStandalone,
+  otgToken: controlledOtgToken,
+  onOtgTokenChange,
   defaultDrive,
   defaultTvStandard,
   defaultQualityMode,
@@ -175,10 +138,20 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
   defaultLinuxVideo,
   defaultLinuxAudio,
 }) => {
-  // OTG session token stays in memory; API origin is a non-secret connection setting.
-  const [apiOrigin, setApiOrigin] = useState(getInitialOtgApiOrigin);
-  const [apiOriginInput, setApiOriginInput] = useState(getInitialOtgApiOrigin);
-  const [otgToken, setOtgToken] = useState<string | null>(null);
+  // OTG session token kept strictly in JS memory
+  const [internalOtgToken, setInternalOtgToken] = useState<string | null>(null);
+  const otgToken =
+    controlledOtgToken !== undefined ? controlledOtgToken : internalOtgToken;
+  const setOtgToken = useCallback(
+    (next: string | null) => {
+      if (onOtgTokenChange) {
+        onOtgTokenChange(next);
+      } else {
+        setInternalOtgToken(next);
+      }
+    },
+    [onOtgTokenChange]
+  );
   const [status, setStatus] = useState<OtgStatusResponse | null>(null);
   const [overview, setOverview] = useState<OtgOverviewResponse | null>(null);
 
@@ -239,9 +212,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       if (otgToken) {
         headers.set('Authorization', `Bearer ${otgToken}`);
       }
-      return fetch(buildOtgApiUrl(url, apiOrigin), { ...init, headers });
+      return fetch(url, { ...init, headers });
     },
-    [apiOrigin, otgToken]
+    [otgToken]
   );
 
   // Redeem ?pair= query parameter automatically once (and scrub URL immediately)
@@ -255,7 +228,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       setAuthBusy(true);
       setAuthError(null);
       try {
-        const res = await fetch(buildOtgApiUrl('/api/otg/pair', apiOrigin), {
+        const res = await fetch('/api/otg/pair', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: pairCode }),
@@ -274,7 +247,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         setAuthBusy(false);
       }
     })();
-  }, [apiOrigin]);
+  }, [setOtgToken]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -388,7 +361,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         try {
           setStreamError(null);
           const res = await fetch(
-            buildOtgApiUrl(`/api/otg/preview.mjpeg?fps=${targetFps}`, apiOrigin),
+            `/api/otg/preview.mjpeg?fps=${targetFps}`,
             {
               headers: { Authorization: `Bearer ${otgToken}` },
               signal: ctrl.signal,
@@ -457,7 +430,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           );
           // Single-frame JPEG fallback while cellular connection settles
           try {
-            const snap = await fetch(buildOtgApiUrl(`/api/otg/preview.jpg?t=${Date.now()}`, apiOrigin), {
+            const snap = await fetch(`/api/otg/preview.jpg?t=${Date.now()}`, {
               headers: { Authorization: `Bearer ${otgToken}` },
               signal: ctrl.signal,
               cache: 'no-store',
@@ -480,7 +453,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       cancelled = true;
       ctrl.abort();
     };
-  }, [apiOrigin, bandwidthMode, otgToken, subTab, watchingVideo]);
+  }, [bandwidthMode, otgToken, subTab, watchingVideo]);
 
   // Clean up preview ObjectURL on unmount
   useEffect(() => {
@@ -527,7 +500,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
     let carry = -1;
     try {
-      const resp = await fetch(buildOtgApiUrl(`/api/otg/preview.pcm?t=${Date.now()}`, apiOrigin), {
+      const resp = await fetch(`/api/otg/preview.pcm?t=${Date.now()}`, {
         headers: { Authorization: `Bearer ${otgToken}` },
         signal: ctrl.signal,
         cache: 'no-store',
@@ -588,7 +561,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
         );
       }
     }
-  }, [apiOrigin, otgToken, stopAudioStream]);
+  }, [otgToken, stopAudioStream]);
 
   useEffect(() => {
     if (!otgToken) {
@@ -610,20 +583,6 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     }
   };
 
-  const handleSaveApiOrigin = () => {
-    try {
-      const normalized = normalizeOtgApiOrigin(apiOriginInput);
-      window.localStorage.setItem('deckwrite.otg.apiOrigin', normalized);
-      setApiOrigin(normalized);
-      setApiOriginInput(normalized);
-      setStatus(null);
-      setAuthError(null);
-      setAuthNotice(`DeckWrite server set to ${normalized}. Checking connection...`);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Invalid DeckWrite server address.');
-    }
-  };
-
   const handleClaimOrLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -638,7 +597,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
     setAuthBusy(true);
     try {
       const endpoint = isUnclaimed ? '/api/otg/claim' : '/api/otg/login';
-      const res = await fetch(buildOtgApiUrl(endpoint, apiOrigin), {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: passcodeInput }),
@@ -685,7 +644,11 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       }
       if (parsed.data) {
         setStatus(parsed.data);
-        setAuthNotice(`Encrypted OTG tunnel active at ${parsed.data.tunnelUrl}`);
+        setAuthNotice(
+          parsed.data.tunnelUrl
+            ? `Encrypted OTG tunnel active at ${parsed.data.tunnelUrl}`
+            : 'Encrypted OTG tunnel started.'
+        );
       }
     } catch (err) {
       setAuthError(
@@ -698,15 +661,20 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
   const handleStopTunnel = async () => {
     setTunnelBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
     try {
       const res = await authedFetch('/api/otg/tunnel/stop', { method: 'POST' });
-      if (res.ok) {
-        const parsed = await parseResponseJson<OtgStatusResponse>(res);
-        if (parsed.data) {
-          setStatus(parsed.data);
-          setAuthNotice('OTG tunnel stopped.');
-        }
+      const parsed = await parseResponseJson<OtgStatusResponse & { error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to stop OTG tunnel.');
       }
+      if (parsed.data) {
+        setStatus(parsed.data);
+      }
+      setAuthNotice('OTG tunnel stopped.');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to stop OTG tunnel.');
     } finally {
       setTunnelBusy(false);
     }
@@ -776,7 +744,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       }
       const data = parsed.data;
       const baseOrigin =
-        status?.activeUrl || status?.tunnelUrl || status?.customPublicUrl || apiOrigin;
+        status?.activeUrl || status?.tunnelUrl || status?.customPublicUrl || window.location.origin;
       const pairUrl = `${baseOrigin.replace(/\/+$/, '')}/otg?pair=${encodeURIComponent(data.code!)}`;
       const qrDataUrl = await QRCode.toDataURL(pairUrl, {
         width: 220,
@@ -796,9 +764,21 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
   };
 
   const handleRevokeAll = async () => {
-    await authedFetch('/api/otg/revoke-all', { method: 'POST' });
-    setPairCodeInfo(null);
-    setAuthNotice('All remote OTG sessions and pairing links revoked.');
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const res = await authedFetch('/api/otg/revoke-all', { method: 'POST' });
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to revoke remote sessions.');
+      }
+      setPairCodeInfo(null);
+      setAuthNotice('All remote OTG sessions and pairing links revoked.');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to revoke remote sessions.'
+      );
+    }
   };
 
   const handleCopy = async (text: string) => {
@@ -1009,12 +989,22 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
   };
 
   const handleCancelSchedule = async (id: string) => {
-    const res = await authedFetch(
-      `/api/otg/schedule/${encodeURIComponent(id)}/cancel`,
-      { method: 'POST' }
-    );
-    if (res.ok) {
+    setActionError(null);
+    try {
+      const res = await authedFetch(
+        `/api/otg/schedule/${encodeURIComponent(id)}/cancel`,
+        { method: 'POST' }
+      );
+      const parsed = await parseResponseJson<{ error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(parsed.data?.error || parsed.text || 'Unable to cancel scheduled recording.');
+      }
+      setActionNotice('Scheduled recording cancelled.');
       await refreshOverview();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to cancel scheduled recording.'
+      );
     }
   };
 
@@ -1038,11 +1028,101 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
       status?.activeUrl ||
       status?.tunnelUrl ||
       status?.customPublicUrl ||
-      apiOrigin;
+      window.location.origin;
     return `${base.replace(/\/+$/, '')}/otg`;
-  }, [apiOrigin, status?.activeUrl, status?.customPublicUrl, status?.tunnelUrl]);
+  }, [status?.activeUrl, status?.customPublicUrl, status?.tunnelUrl]);
 
+  const canManageBridge = Boolean(otgToken || status?.trustedLocalHost);
   const showHostBridgeCards = !standalone || showHostSetupOnStandalone;
+
+  const authGateSection = !otgToken ? (
+    <section className="max-w-lg mx-auto bg-[#12151b] border border-white/10 rounded-xl p-6 space-y-5">
+      <div className="flex items-start gap-3">
+        <div className="w-10 h-10 rounded-lg bg-[#181c24] border border-white/10 flex items-center justify-center shrink-0">
+          {status?.authMode === 'unclaimed' ? (
+            <KeyRound className="w-5 h-5 text-emerald-400" />
+          ) : (
+            <Lock className="w-5 h-5 text-red-400" />
+          )}
+        </div>
+        <div className="space-y-1">
+          <h2 className="font-[var(--font-display)] text-lg font-semibold text-white">
+            {status?.authMode === 'unclaimed'
+              ? 'Create Your OTG Access Passcode'
+              : 'Unlock DeckWrite OTG Mode'}
+          </h2>
+          <p className="text-sm text-slate-400">
+            {status?.authMode === 'unclaimed'
+              ? 'Set a personal passcode (minimum 6 characters) to protect watching, recording, and scheduling when accessing your home PC from the road.'
+              : 'Enter your OTG passcode to watch live video/audio, control discs, and queue scheduled recordings from anywhere.'}
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={handleClaimOrLogin} className="space-y-4">
+        <div>
+          <label
+            htmlFor="otg-passcode-input"
+            className="block text-xs font-medium text-slate-300 mb-1.5"
+          >
+            {status?.authMode === 'unclaimed'
+              ? 'New OTG Passcode'
+              : 'OTG Passcode'}
+          </label>
+          <input
+            id="otg-passcode-input"
+            type="password"
+            required
+            minLength={6}
+            autoComplete={
+              status?.authMode === 'unclaimed'
+                ? 'new-password'
+                : 'current-password'
+            }
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            placeholder="Enter at least 6 characters"
+            className="w-full min-h-[44px] bg-[#0b0d10] border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-white/40"
+          />
+        </div>
+
+        {status?.authMode === 'unclaimed' && (
+          <div>
+            <label
+              htmlFor="otg-passcode-confirm"
+              className="block text-xs font-medium text-slate-300 mb-1.5"
+            >
+              Confirm OTG Passcode
+            </label>
+            <input
+              id="otg-passcode-confirm"
+              type="password"
+              required
+              minLength={6}
+              autoComplete="new-password"
+              value={confirmPasscodeInput}
+              onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+              placeholder="Re-enter passcode"
+              className="w-full min-h-[44px] bg-[#0b0d10] border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-white/40"
+            />
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={authBusy || passcodeInput.trim().length < 6}
+          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors"
+        >
+          <Smartphone className="w-4 h-4" />
+          {authBusy
+            ? 'Connecting...'
+            : status?.authMode === 'unclaimed'
+            ? 'Save Passcode & Enter OTG Mode'
+            : 'Unlock OTG Watch, Record & Schedule'}
+        </button>
+      </form>
+    </section>
+  ) : null;
 
   return (
     <div
@@ -1106,6 +1186,20 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
             : 'space-y-6'
         }
       >
+        {authError && (
+          <div className="bg-[#201215] border border-red-500/40 rounded-xl px-4 py-3 text-xs font-mono text-red-300">
+            {authError}
+          </div>
+        )}
+        {authNotice && (
+          <div className="bg-[#111c17] border border-emerald-500/40 rounded-xl px-4 py-3 text-xs font-mono text-emerald-300">
+            {authNotice}
+          </div>
+        )}
+
+        {/* Show Auth Gate above bridge controls when accessed remotely before unlocking */}
+        {!canManageBridge && authGateSection}
+
         {/* Host Setup & Anywhere Tunnel Bridge (Desktop tab or toggled in Standalone) */}
         {showHostBridgeCards && (
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1142,11 +1236,17 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                     Tunnel:{' '}
                     <span
                       className={`font-mono font-semibold ${
-                        status?.tunnelRunning ? 'text-emerald-400' : 'text-slate-300'
+                        status?.tunnelRunning
+                          ? 'text-emerald-400'
+                          : status?.originAlreadyPublicHttps
+                          ? 'text-emerald-300'
+                          : 'text-slate-300'
                       }`}
                     >
                       {status?.tunnelRunning
                         ? 'Encrypted Cloudflare Tunnel Live'
+                        : status?.originAlreadyPublicHttps
+                        ? 'HTTPS Public Origin Active'
                         : 'Direct / Custom Origin'}
                     </span>
                     <span className="mx-2 text-slate-600">·</span>
@@ -1157,12 +1257,24 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                   </span>
                 </div>
 
+                {status?.originAlreadyPublicHttps && !status?.tunnelRunning && (
+                  <p className="text-xs text-emerald-300/90 leading-relaxed">
+                    Already served over HTTPS ({window.location.origin}/otg). Start the Cloudflare Tunnel only when exposing a local home PC behind a router.
+                  </p>
+                )}
+
+                {!canManageBridge && (
+                  <p className="text-xs text-amber-300 leading-relaxed">
+                    Unlock OTG Mode above with your passcode before starting tunnels, changing the public URL, or generating phone pairing QR codes.
+                  </p>
+                )}
+
                 {/* Primary Tunnel Controls */}
                 <div className="flex flex-wrap items-center gap-3">
                   {!status?.tunnelRunning ? (
                     <button
                       type="button"
-                      disabled={tunnelBusy}
+                      disabled={tunnelBusy || !canManageBridge}
                       onClick={() => void handleStartTunnel()}
                       className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors whitespace-nowrap"
                     >
@@ -1174,9 +1286,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                   ) : (
                     <button
                       type="button"
-                      disabled={tunnelBusy}
+                      disabled={tunnelBusy || !canManageBridge}
                       onClick={() => void handleStopTunnel()}
-                      className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#181c24] hover:bg-red-950/60 text-red-200 border border-red-500/30 rounded-lg transition-colors whitespace-nowrap"
+                      className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#181c24] hover:bg-red-950/60 disabled:opacity-50 text-red-200 border border-red-500/30 rounded-lg transition-colors whitespace-nowrap"
                     >
                       <Square className="w-4 h-4" />
                       Stop OTG Tunnel
@@ -1203,7 +1315,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
                   {!standalone && (
                     <a
-                      href={activeOtgUrl}
+                      href="/otg"
                       className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#181c24] hover:bg-[#222834] text-slate-200 border border-white/10 rounded-lg transition-colors whitespace-nowrap"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -1214,7 +1326,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
 
                 {!status?.cloudflaredInstalled && (
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    One-command tunnel CLI install for zero-config home NAT traversal:{' '}
+                    Cloudflare Tunnel CLI auto-downloads on start, or install manually:{' '}
                     <span className="font-mono text-slate-200 select-all">
                       {status?.installHint || 'brew install cloudflared'}
                     </span>
@@ -1232,14 +1344,16 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                 >
                   <input
                     type="url"
+                    disabled={!canManageBridge}
                     value={customUrlInput}
                     onChange={(e) => setCustomUrlInput(e.target.value)}
                     placeholder="Optional Tailscale Funnel / HTTPS URL (e.g. https://deckwrite.tailnet.ts.net)"
-                    className="flex-1 min-w-0 min-h-[42px] bg-[#0b0d10] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/40"
+                    className="flex-1 min-w-0 min-h-[42px] bg-[#0b0d10] border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white disabled:opacity-50 focus:outline-none focus:border-white/40"
                   />
                   <button
                     type="submit"
-                    className="min-h-[42px] px-4 py-2 text-xs font-medium bg-[#181c24] hover:bg-[#222834] text-white border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    disabled={!canManageBridge}
+                    className="min-h-[42px] px-4 py-2 text-xs font-medium bg-[#181c24] hover:bg-[#222834] disabled:opacity-50 text-white border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     Save Public URL
                   </button>
@@ -1272,16 +1386,18 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
+                  disabled={!canManageBridge}
                   onClick={() => void handleGenerateQrPair()}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-red-600 hover:bg-red-500 text-white rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors whitespace-nowrap"
                 >
                   <QrCode className="w-4 h-4" />
                   Generate Phone QR
                 </button>
                 <button
                   type="button"
+                  disabled={!canManageBridge}
                   onClick={() => void handleRevokeAll()}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#181c24] hover:bg-red-950/60 text-red-200 border border-red-500/30 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#181c24] hover:bg-red-950/60 disabled:opacity-50 text-red-200 border border-red-500/30 rounded-lg transition-colors whitespace-nowrap"
                 >
                   Revoke Remote Sessions
                 </button>
@@ -1325,7 +1441,7 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
                 </div>
               )}
 
-              {status?.authMode === 'claimed' && (
+              {status?.authMode === 'claimed' && canManageBridge && (
                 <form
                   onSubmit={handleUpdatePasscode}
                   className="pt-3 border-t border-white/10 flex items-center gap-2"
@@ -1351,132 +1467,9 @@ export const OtgModeView: React.FC<OtgModeViewProps> = ({
           </section>
         )}
 
-        {authError && (
-          <div className="bg-[#201215] border border-red-500/40 rounded-xl px-4 py-3 text-xs font-mono text-red-300">
-            {authError}
-          </div>
-        )}
-        {authNotice && (
-          <div className="bg-[#111c17] border border-emerald-500/40 rounded-xl px-4 py-3 text-xs font-mono text-emerald-300">
-            {authNotice}
-          </div>
-        )}
-
-        {/* Auth Gate: First-Run Claim OR Unlock OTG Console */}
+        {/* Auth Gate: First-Run Claim OR Unlock OTG Console (when local host shows bridge first) */}
         {!otgToken ? (
-          <section className="max-w-lg mx-auto bg-[#12151b] border border-white/10 rounded-xl p-6 space-y-5">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-lg bg-[#181c24] border border-white/10 flex items-center justify-center shrink-0">
-                {status?.authMode === 'unclaimed' ? (
-                  <KeyRound className="w-5 h-5 text-emerald-400" />
-                ) : (
-                  <Lock className="w-5 h-5 text-red-400" />
-                )}
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-[var(--font-display)] text-lg font-semibold text-white">
-                  {status?.authMode === 'unclaimed'
-                    ? 'Create Your OTG Access Passcode'
-                    : 'Unlock DeckWrite OTG Mode'}
-                </h2>
-                <p className="text-sm text-slate-400">
-                  {status?.authMode === 'unclaimed'
-                    ? 'Set a personal passcode (minimum 6 characters) to protect watching, recording, and scheduling when accessing your home PC from the road.'
-                    : 'Enter your OTG passcode to watch live video/audio, control discs, and queue scheduled recordings from anywhere.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-white/10 bg-[#0b0d10] p-3 space-y-2">
-              <label htmlFor="otg-api-origin" className="block text-xs font-medium text-slate-300">
-                DeckWrite server address
-              </label>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  id="otg-api-origin"
-                  type="url"
-                  value={apiOriginInput}
-                  onChange={(e) => setApiOriginInput(e.target.value)}
-                  placeholder="https://your-deckwrite-server.example"
-                  className="min-w-0 flex-1 min-h-[42px] bg-[#12151b] border border-white/15 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-white/40"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveApiOrigin}
-                  className="min-h-[42px] px-3 text-xs font-semibold bg-[#252c38] hover:bg-[#30394a] text-white rounded-lg"
-                >
-                  Use server
-                </button>
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-500">
-                Set this to the HTTPS address that serves your DeckWrite backend, not the Google Sites page. You can also pass it as ?api=https://server.example.
-              </p>
-              <p className="text-[11px] font-mono text-slate-500 break-all">API: {apiOrigin}</p>
-            </div>
-
-            <form onSubmit={handleClaimOrLogin} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="otg-passcode-input"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
-                >
-                  {status?.authMode === 'unclaimed'
-                    ? 'New OTG Passcode'
-                    : 'OTG Passcode'}
-                </label>
-                <input
-                  id="otg-passcode-input"
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={
-                    status?.authMode === 'unclaimed'
-                      ? 'new-password'
-                      : 'current-password'
-                  }
-                  value={passcodeInput}
-                  onChange={(e) => setPasscodeInput(e.target.value)}
-                  placeholder="Enter at least 6 characters"
-                  className="w-full min-h-[44px] bg-[#0b0d10] border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-white/40"
-                />
-              </div>
-
-              {status?.authMode === 'unclaimed' && (
-                <div>
-                  <label
-                    htmlFor="otg-passcode-confirm"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
-                  >
-                    Confirm OTG Passcode
-                  </label>
-                  <input
-                    id="otg-passcode-confirm"
-                    type="password"
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={confirmPasscodeInput}
-                    onChange={(e) => setConfirmPasscodeInput(e.target.value)}
-                    placeholder="Re-enter passcode"
-                    className="w-full min-h-[44px] bg-[#0b0d10] border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-white/40"
-                  />
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authBusy || passcodeInput.trim().length < 6}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors"
-              >
-                <Smartphone className="w-4 h-4" />
-                {authBusy
-                  ? 'Connecting...'
-                  : status?.authMode === 'unclaimed'
-                  ? 'Save Passcode & Enter OTG Mode'
-                  : 'Unlock OTG Watch, Record & Schedule'}
-              </button>
-            </form>
-          </section>
+          canManageBridge ? authGateSection : null
         ) : (
           /* Authenticated OTG Control Surface: Watch + Record + Schedule */
           <div className="space-y-5">

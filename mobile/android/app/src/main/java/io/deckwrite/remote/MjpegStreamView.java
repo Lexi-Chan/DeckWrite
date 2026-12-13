@@ -12,7 +12,6 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 
 public class MjpegStreamView extends ImageView {
 
@@ -33,6 +32,10 @@ public class MjpegStreamView extends ImageView {
     }
 
     public void startStream(final String mjpegUrl) {
+        startStream(mjpegUrl, null);
+    }
+
+    public void startStream(final String mjpegUrl, final String bearerToken) {
         stopStream();
         running = true;
         workerThread = new Thread(new Runnable() {
@@ -41,11 +44,7 @@ public class MjpegStreamView extends ImageView {
                 while (running) {
                     HttpURLConnection conn = null;
                     try {
-                        URL url = new URL(mjpegUrl);
-                        conn = (HttpURLConnection) url.openConnection();
-                        conn.setConnectTimeout(4000);
-                        conn.setReadTimeout(8000);
-                        conn.setUseCaches(false);
+                        conn = DeckApiClient.openConnection(mjpegUrl, bearerToken, 5000, 10000);
 
                         InputStream in = new BufferedInputStream(conn.getInputStream(), 16384);
                         ByteArrayOutputStream frameBuf = new ByteArrayOutputStream(65536);
